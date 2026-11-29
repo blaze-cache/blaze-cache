@@ -72,6 +72,16 @@ function group(row) {
 }
 
 /**
+ * Only the adapters this repo ships are regression-gated. `Map`, `QuickLRU`, `lru-cache`
+ * and their composites are **controls**: they normalise the runner and provide context,
+ * but a PR cannot change their implementations. Gating them turns same-runner A/B drift
+ * (e.g. QuickLRU's get-hit moving 27% between two sequential runs) into a false failure.
+ */
+function isGated(row) {
+  return row.adapter === 'blaze-cache' || row.adapter.startsWith('blaze-cache ');
+}
+
+/**
  * Builds one scale per row from the **other** shared adapters in its scenario cell.
  *
  * Only adapters present in both reports qualify, so a newly added row cannot shift the
@@ -113,6 +123,7 @@ function index(report, scales) {
       ratio: steadyNs(row) / Math.max(scale, 1),
       nsPerOp: steadyNs(row),
       spread: steadySpread(row),
+      adapter: row.adapter ?? '',
     });
   }
   return map;
@@ -150,6 +161,7 @@ async function main() {
     if (before === undefined) continue;
     changes.push({
       id,
+      gated: isGated(currentRow),
       before: before.ratio,
       after: currentRow.ratio,
       beforeNs: before.nsPerOp,
@@ -165,10 +177,12 @@ async function main() {
   }
   changes.sort((a, b) => b.delta - a.delta);
 
-  const regressions = changes.filter((change) => change.delta > change.threshold);
+  const gated = changes.filter((change) => change.gated);
+  const regressions = gated.filter((change) => change.delta > change.threshold);
   const worst = changes.slice(0, 8);
   process.stdout.write(
-    `bench:ci — ${changes.length} matched rows, threshold +20% (peer-normalised, lower quartile)\n`,
+    `bench:ci — ${changes.length} matched rows, ${gated.length} gated (blaze-cache only), ` +
+      `threshold +20% (peer-normalised, lower quartile)\n`,
   );
   for (const change of worst) {
     process.stdout.write(

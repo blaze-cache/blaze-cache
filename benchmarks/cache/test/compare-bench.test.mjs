@@ -99,6 +99,22 @@ describe('bench:ci regression gate', () => {
     assert.match(stdout, /bench:ci passed/);
   });
 
+  it('reports but does not gate rival control adapters', async () => {
+    // The same-runner A/B gate measures the PR head, then checks out the base tree and
+    // measures again. A control adapter can drift 27% between those sequential runs even
+    // though its implementation is identical — it is a normaliser, not shipped code.
+    const baseline = {
+      rows: [row('Map', 100), row('blaze-cache', 100), row('QuickLRU', 100)],
+    };
+    const current = {
+      rows: [row('Map', 100), row('blaze-cache', 100), row('QuickLRU', 200)],
+    };
+    const { stdout } = await compareReports(current, baseline);
+    assert.match(stdout, /bench:ci passed/);
+    assert.match(stdout, /1 gated \(blaze-cache only\)/);
+    assert.match(stdout, /\+\s*100\.0%.*QuickLRU/);
+  });
+
   it('still fails when every sample of one adapter is genuinely slower', async () => {
     const baseline = {
       rows: [row('Map', 100, [100, 100, 100]), row('blaze-cache', 100, [100, 100, 100])],
