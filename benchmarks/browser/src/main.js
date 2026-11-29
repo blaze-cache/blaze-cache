@@ -4,6 +4,7 @@
  * drives `page.evaluate` against these globals; the page itself is deliberately dumb.
  */
 import * as adapters from '../../cache/adapters.browser.mjs';
+import { runIdbScenario } from './idb.js';
 import { PAYLOAD_KINDS, PAYLOAD_SIZES } from '../../cache/payloads.mjs';
 import {
   DEFAULTS,
@@ -19,6 +20,7 @@ window.__BLAZE_BENCH__ = {
   PAYLOAD_SIZES,
   detectEnvironment,
   runBenchmark,
+  runIdbScenario,
   runPayloadMatrix,
 };
 window.__BLAZE_BENCH_READY__ = true;

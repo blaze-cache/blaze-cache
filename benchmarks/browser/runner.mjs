@@ -34,6 +34,8 @@ Options
   --payload-kind=K  object | bytes                         (default object)
   --matrix          run all five payload sizes and merge the results
   --filter=TEXT     only scenarios whose id contains TEXT
+  --idb             run the real-IndexedDB flush/hydration scenario instead
+  --idb-records=N   records for --idb                         (default 1000)
   --quick           fast smoke run
   --out=FILE        also write the JSON result to FILE
   --json            print results as JSON instead of a table
@@ -43,7 +45,7 @@ Requires the built wasm + core (pnpm build:wasm && pnpm --filter @blaze-cache/co
 a locally installed Google Chrome (or BLAZE_CHROME_PATH pointing at another Chromium binary).
 `;
 
-const FLAGS = new Set(['help', 'matrix', 'quick', 'json']);
+const FLAGS = new Set(['help', 'matrix', 'quick', 'json', 'idb']);
 const OPTIONS = new Set([
   'capacity',
   'samples',
@@ -52,6 +54,7 @@ const OPTIONS = new Set([
   'payload-kind',
   'filter',
   'out',
+  'idb-records',
 ]);
 
 function parseArgs(argv) {
@@ -110,7 +113,28 @@ function renderTable(rows, showPayload) {
   );
 }
 
+/** Real-IDB runs are labelled separately — they are not comparable with in-memory rows. */
+function renderIdb(result) {
+  const lines = [
+    'blaze-cache browser benchmark — real IndexedDB',
+    `  ${result.environment.runtime} ${result.environment.version} · ${result.environment.browser ?? 'unknown'}`,
+    `  ${result.adapter} · ${result.records.toLocaleString('en-US')} records · ${result.payloadKind}`,
+    '',
+    `  writes (set):     ${result.writeMs.toFixed(1)}ms`,
+    `  flush (commit):   ${result.flushMs.toFixed(1)}ms`,
+    `  hydrate (new cache): ${result.hydrateMs.toFixed(1)}ms — ${result.restored} restored`,
+    `  scan (100 metadata rows): ${result.scanMs.toFixed(1)}ms — ${result.scanned} rows, truncated ${result.truncated}`,
+    '',
+    '  These figures touch disk and are NOT comparable with the in-memory adapter table.',
+    '  Publish hardware, adapter and spread alongside them (docs/benchmarks/RESULTS.md).',
+  ];
+  if (result.hasValueInRows)
+    lines.push('  WARNING: a scan row carried a value — metadata-only contract broken.');
+  return lines.join('\n');
+}
+
 function render(result) {
+  if (result.idb === true) return renderIdb(result);
   const { environment, config, scenarios, rows } = result;
   const lines = [
     'blaze-cache browser benchmark',
@@ -189,23 +213,41 @@ async function main() {
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
     await page.waitForFunction(() => window.__BLAZE_BENCH_READY__ === true, { timeout: 30_000 });
 
-    result = await page.evaluate(async (opts) => {
-      const bench = window.__BLAZE_BENCH__;
-      const run = opts.matrix ? bench.runPayloadMatrix : bench.runBenchmark;
-      const output = await run({
-        capacity: opts.capacity,
-        samples: opts.samples,
-        targetMs: opts.targetMs,
-        warmupBatches: opts.warmupBatches,
-        payload: opts.payload,
-        payloadKind: opts.payloadKind,
-        filter: opts.filter,
-        adapters: bench.adapters,
-      });
-      output.environment.browser =
-        navigator.userAgent.match(/(Chrome|Chromium)\/[\d.]+/)?.[0] ?? null;
-      return output;
-    }, options);
+    if (flags.has('idb')) {
+      result = await page.evaluate(
+        async (opts) => {
+          const output = await window.__BLAZE_BENCH__.runIdbScenario(opts);
+          output.environment = {
+            runtime: 'browser',
+            version: navigator.userAgent,
+            browser: navigator.userAgent.match(/(Chrome|Chromium)\/[\d.]+/)?.[0] ?? null,
+          };
+          return output;
+        },
+        {
+          records: intOpt(values, 'idb-records', 1_000),
+          payloadKind: options.payloadKind,
+        },
+      );
+    } else {
+      result = await page.evaluate(async (opts) => {
+        const bench = window.__BLAZE_BENCH__;
+        const run = opts.matrix ? bench.runPayloadMatrix : bench.runBenchmark;
+        const output = await run({
+          capacity: opts.capacity,
+          samples: opts.samples,
+          targetMs: opts.targetMs,
+          warmupBatches: opts.warmupBatches,
+          payload: opts.payload,
+          payloadKind: opts.payloadKind,
+          filter: opts.filter,
+          adapters: bench.adapters,
+        });
+        output.environment.browser =
+          navigator.userAgent.match(/(Chrome|Chromium)\/[\d.]+/)?.[0] ?? null;
+        return output;
+      }, options);
+    }
   } finally {
     await browser.close();
     await server.close();

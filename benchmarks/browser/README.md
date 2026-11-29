@@ -17,6 +17,19 @@ pnpm bench:browser -- --matrix --out=benchmarks/results/browser-matrix-object.js
 pnpm bench:browser -- --quick --json
 ```
 
+Real IndexedDB flush/hydration scenarios (0.5.0-beta.2) use the built-in adapter rather
+than in-memory rows, so their numbers are labelled separately:
+
+```sh
+pnpm bench:browser -- --idb --idb-records=10000
+pnpm bench:browser -- --idb --payload-kind=bytes --out=benchmarks/results/browser-idb.json
+```
+
+Each run uses a fresh database and deletes it afterwards. It reports set time, flush commit
+time, hydration time into a second cache, restored count and the time to scan 100 metadata
+rows (with a check that no scan row carried a value). Publish these with hardware, adapter
+and spread in `docs/benchmarks/RESULTS.md` at beta.4 — not before.
+
 `runner.mjs` starts a Vite dev server, launches headless Chrome through `playwright-core`, waits
 for the page to expose the benchmark entry points, calls them with `page.evaluate`, and prints
 the same table/JSON shape as the Node CLI. Set `BLAZE_CHROME_PATH` if Chrome lives somewhere
