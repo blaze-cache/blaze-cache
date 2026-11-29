@@ -36,30 +36,29 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/**
- * A single GC pause or scheduler preemption can inflate one sample several-fold (the raw
- * `--quick` runs contain samples like 58, 58, 58, 61, 101). The published report keeps them —
- * that is what the spread column is for — but a regression gate should compare the steady
- * state, so drop samples more than 1.5× the median before taking the central value. A real
- * regression moves *every* sample and is unaffected; a one-off spike no longer fails a PR.
- */
-function steadySamples(row) {
-  const samples = (Array.isArray(row.samples) ? row.samples : [row.nsPerOp]).filter(
-    (value) => Number.isFinite(value) && value > 0,
-  );
-  if (samples.length === 0) return [row.nsPerOp];
-  const mid = median(samples);
-  const kept = samples.filter((value) => value <= mid * 1.5);
-  return kept.length > 0 ? kept : samples;
+function samplesOf(row) {
+  const samples = Array.isArray(row.samples) ? row.samples : [row.nsPerOp];
+  const positive = samples.filter((value) => Number.isFinite(value) && value > 0);
+  return positive.length > 0
+    ? positive
+    : [Number.isFinite(row.nsPerOp) && row.nsPerOp > 0 ? row.nsPerOp : 1];
 }
 
+/**
+ * Benchmark noise is one-sided: a contended runner can only make a sample **slower**. The
+ * lower quartile therefore estimates the uncontended cost, while the median drifts upward
+ * as soon as several samples are hit by GC or scheduler spikes (a real case: samples like
+ * 45, 46, 94, 100, 79 made an unchanged adapter look 61% slower). A genuine regression
+ * moves every sample, so the lower quartile moves with it and the gate still fires.
+ */
 function steadyNs(row) {
-  return median(steadySamples(row));
+  const samples = [...samplesOf(row)].sort((a, b) => a - b);
+  return samples[Math.floor((samples.length - 1) * 0.25)] ?? samples[0] ?? 1;
 }
 
 function steadySpread(row) {
-  const samples = steadySamples(row);
-  const mid = median(samples);
+  const samples = samplesOf(row);
+  const mid = steadyNs(row);
   return mid > 0 ? ((Math.max(...samples) - Math.min(...samples)) / mid) * 100 : 0;
 }
 
@@ -73,37 +72,42 @@ function group(row) {
 }
 
 /**
- * Builds one scale per scenario cell from the adapters present in **both** reports.
+ * Builds one scale per row from the **other** shared adapters in its scenario cell.
  *
- * Using each report's own cell median is unstable the moment a PR adds an adapter: the new
- * row changes the median, so every pre-existing row's ratio moves and the gate reports
- * phantom regressions. The base run in CI measures the base tree, which by definition lacks
- * new adapters, so we can only compare rows that share a peer set.
+ * Only adapters present in both reports qualify, so a newly added row cannot shift the
+ * peer set. Excluding the row itself matters just as much: with a small peer set, a
+ * genuinely regressed adapter would otherwise raise its own scale and hide the regression.
+ * A cell with fewer than two shared adapters has no honest reference point and is skipped.
  */
-function buildScales(currentRows, baselineRows) {
-  const currentKeys = new Set(currentRows.map(key));
+function buildScales(rows, sharedKeys) {
   const byGroup = new Map();
-  for (const row of baselineRows) {
+  for (const row of rows) {
     const groupKey = group(row);
     if (!byGroup.has(groupKey)) byGroup.set(groupKey, []);
     byGroup.get(groupKey).push(row);
   }
   const scales = new Map();
-  for (const [groupKey, groupRows] of byGroup) {
-    const common = groupRows.filter((row) => currentKeys.has(key(row)));
-    // With no shared adapter there is no honest reference point for this cell: skip it.
-    if (common.length > 0) {
-      scales.set(groupKey, median(common.map(steadyNs)));
+  for (const groupRows of byGroup.values()) {
+    const common = groupRows.filter((row) => sharedKeys.has(key(row)));
+    if (common.length < 2) continue;
+    for (const row of common) {
+      const peers = common.filter((peer) => key(peer) !== key(row)).map(steadyNs);
+      scales.set(key(row), median(peers));
     }
   }
   return scales;
 }
 
-/** Normalises each row by the baseline's peer median so hardware speed cancels out. */
+/**
+ * Normalises each row by **its own report's** peer median. Scaling both reports by the
+ * baseline's peers made a uniformly slower runner look like a regression in every row;
+ * with per-report scales a global slowdown cancels and the gate compares only the shape
+ * of the result — which adapter moved relative to its peers.
+ */
 function index(report, scales) {
   const map = new Map();
   for (const row of report.rows ?? []) {
-    const scale = scales.get(group(row));
+    const scale = scales.get(key(row));
     if (scale === undefined) continue;
     map.set(key(row), {
       ratio: steadyNs(row) / Math.max(scale, 1),
@@ -129,18 +133,21 @@ async function main() {
 
   const currentReport = await load(currentPath);
   const baselineReport = await load(baselinePath);
-  const scales = buildScales(currentReport.rows ?? [], baselineReport.rows ?? []);
-  const current = index(currentReport, scales);
-  const baseline = index(baselineReport, scales);
+  const baselineRows = baselineReport.rows ?? [];
+  const currentRows = currentReport.rows ?? [];
+  const currentKeys = new Set(currentRows.map(key));
+  const shared = new Set(baselineRows.map(key).filter((id) => currentKeys.has(id)));
+  // Each report carries its own peer scale; only the shared adapters define the peer set.
+  const current = index(currentReport, buildScales(currentRows, shared));
+  const baseline = index(baselineReport, buildScales(baselineRows, shared));
 
   const changes = [];
-  const unmatched = [];
+  // Rows with no baseline (or no peer reference) are reported, never gated.
+  const baselineKeys = new Set(baselineRows.map(key));
+  const unmatched = currentRows.map(key).filter((id) => !baselineKeys.has(id));
   for (const [id, currentRow] of current) {
     const before = baseline.get(id);
-    if (before === undefined) {
-      unmatched.push(id);
-      continue;
-    }
+    if (before === undefined) continue;
     changes.push({
       id,
       before: before.ratio,
@@ -161,7 +168,7 @@ async function main() {
   const regressions = changes.filter((change) => change.delta > change.threshold);
   const worst = changes.slice(0, 8);
   process.stdout.write(
-    `bench:ci — ${changes.length} matched rows, threshold +20% (scenario-normalised)\n`,
+    `bench:ci — ${changes.length} matched rows, threshold +20% (peer-normalised, lower quartile)\n`,
   );
   for (const change of worst) {
     process.stdout.write(
