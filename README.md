@@ -59,6 +59,8 @@ Reads and writes are **synchronous**: the wasm module is instantiated once durin
   - [Schema versioning](#schema-versioning)
   - [Multiple tabs](#multiple-tabs)
 - [Devtools](#devtools)
+  - [In-app panel](#in-app-panel)
+  - [Headless hook](#headless-hook)
 - Integrations
   - [axios](#axios)
   - [fetch](#fetch)
@@ -81,16 +83,17 @@ Reads and writes are **synchronous**: the wasm module is instantiated once durin
 
 ## Packages
 
-| Package                                            | Purpose                                                                                  |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| [`@blaze-cache/core`](packages/core)               | The cache itself: SIEVE eviction, TTLs, tags, stats, IndexedDB persistence               |
-| [`@blaze-cache/axios`](packages/axios)             | An axios adapter that caches HTTP responses (honouring `Cache-Control`)                  |
-| [`@blaze-cache/fetch`](packages/fetch)             | A drop-in `fetch()` replacement with automatic HTTP caching                              |
-| [`@blaze-cache/ky`](packages/ky)                   | A `ky.extend` hook (`beforeRequest`/`afterResponse`) that caches HTTP responses          |
-| [`@blaze-cache/ofetch`](packages/ofetch)           | Caches `ofetch`/`$fetch` responses with the same `Cache` (`HIT`/`MISS`, `Cache-Control`) |
-| [`@blaze-cache/react-query`](packages/react-query) | TanStack Query v5 mirror + a `useQuery` that paints instantly from cache                 |
-| [`@blaze-cache/swr`](packages/swr)                 | SWR middleware + `useSWR` that paints instantly from cache and persists fetches          |
-| [`@blaze-cache/devtools`](packages/devtools)       | Zero-cost observability: registry, versioned snapshots, safe summaries, live event feed  |
+| Package                                                  | Purpose                                                                                   |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`@blaze-cache/core`](packages/core)                     | The cache itself: SIEVE eviction, TTLs, tags, stats, IndexedDB persistence                |
+| [`@blaze-cache/axios`](packages/axios)                   | An axios adapter that caches HTTP responses (honouring `Cache-Control`)                   |
+| [`@blaze-cache/fetch`](packages/fetch)                   | A drop-in `fetch()` replacement with automatic HTTP caching                               |
+| [`@blaze-cache/ky`](packages/ky)                         | A `ky.extend` hook (`beforeRequest`/`afterResponse`) that caches HTTP responses           |
+| [`@blaze-cache/ofetch`](packages/ofetch)                 | Caches `ofetch`/`$fetch` responses with the same `Cache` (`HIT`/`MISS`, `Cache-Control`)  |
+| [`@blaze-cache/react-query`](packages/react-query)       | TanStack Query v5 mirror + a `useQuery` that paints instantly from cache                  |
+| [`@blaze-cache/swr`](packages/swr)                       | SWR middleware + `useSWR` that paints instantly from cache and persists fetches           |
+| [`@blaze-cache/devtools`](packages/devtools)             | Zero-cost observability: registry, versioned snapshots, safe summaries, live event feed   |
+| [`@blaze-cache/devtools-react`](packages/devtools-react) | React panel + headless `useDevtools()` hook, tab-attributed actions and paged entry table |
 
 ## Installation
 
@@ -665,8 +668,13 @@ Rotation is stronger than clearing memory:
 
 ### Schema versioning
 
-Rows carry a schema stamp (`v`). Unversioned rows written by older releases are adopted
-in place on first load. If storage holds rows from a **newer** schema (a downgrade), the
+Rows carry a schema stamp (`v`); unversioned rows written by older releases are adopted in
+place on first load. Schema **v2** (0.5.0-beta.2) stores metadata and payloads in two object stores: the
+`entries` row carries `tags`, `expiresAt` and an approximate `size`, while the value lives
+in a companion `values` store under the same composite key. The versionchange transaction
+adds the `tags` (multiEntry) and `expiresAt` indexes and relocates v1/v0 payloads before it
+commits, so the new indexes see pre-existing rows too. If storage holds rows from a
+**newer** schema (a downgrade), the
 namespace is reset with a console warning rather than misreading them — safe, loud, and
 never a crash. Individual corrupt rows (missing key, bad tags, bad TTL) cost exactly
 themselves: the rest of the hydrate proceeds, with a single warning for the run.
@@ -692,6 +700,7 @@ interface CachePersistence {
   remove(keys: string[]): Promise<void>;
   clear(): Promise<void>;
   keys?(): Promise<string[]>; // reconciliation — see below
+  scan?(filter: ScanFilter, opts: { limit; cursor? }): Promise<ScanPage>; // paged metadata — see below
   write?(ops: { clear?; save; remove }): Promise<void>; // one batch, one transaction — see below
   rotate?(generation: string): void | Promise<void>; // adopt a session bucket
   close?(): Promise<void>;
@@ -716,6 +725,13 @@ that an operation already in flight keeps writing to the **previous** bucket (th
 built-in adapter snapshots its effective key prefix per operation). Adapters without it
 still get the cache-level isolation above, but their rows are not namespaced by
 generation.
+
+`scan()` is the optional paged read (built-in adapter only for now): it answers
+`prefix`/`tags`/`ttlRange` filters with index cursors and returns metadata rows only —
+never a value blob. `cache.persistence.scan` is a getter that is `undefined` when the
+adapter has no `scan`, so devtools can page a large cache and still fall back cleanly on a
+custom adapter. See the [Devtools guide](docs/guides/devtools.md) for the panel's paging
+behaviour.
 
 ### Multiple tabs
 
@@ -770,8 +786,45 @@ payload bytes, and mark truncation explicitly. Values go through a cycle-safe su
 `BlazeRecord` envelopes show `kind`/`v` instead of expanding their payload, and keys
 matching the frozen redaction patterns (`authorization`, `token`, `cookie`, …) show as
 `[redacted]`. `@blaze-cache/core/shared` exposes those patterns and the envelope guard so
-server snapshots and framework bindings can apply the same rules. The in-app React panel
-ships in `@blaze-cache/devtools-react` (0.5.0-beta.2).
+server snapshots and framework bindings can apply the same rules.
+
+Actions (`handle.actions()`) run through the cache's own mutation methods — `set`, `delete`,
+`clear`, `invalidateTags`, `prune`, `touch`, `resetStats`, `flush`, `hydrate`, `rotate` — so
+multi-tab sync broadcasts a panel edit exactly like a local one. Reads use `peek` semantics
+(a panel must not move the hit rate it displays) and `summary()` hands the UI a redacted
+`ValueSummary` instead of a live value.
+
+### In-app panel
+
+```tsx
+import { DevtoolsPanel } from '@blaze-cache/devtools-react';
+
+// Dev-only by default: renders nothing in an import.meta.env.PROD build.
+<DevtoolsPanel cache={cache} defaultOpen={false} />;
+```
+
+The panel has an overview (hits/misses/hit rate, size/capacity, evictions/expirations,
+pending flushes/errors), a paged entry table with a value inspector, a filterable live
+event feed and a persistence tab. `Ctrl/Cmd+Shift+K` toggles it; `Clear`, `Prune` and
+`Rotate` confirm first. An adapter implementing `CachePersistence.scan()` lets the entry
+table page metadata straight from IndexedDB without cloning stored values — see the
+[Devtools guide](docs/guides/devtools.md) and the
+[package README](packages/devtools-react/README.md). All seven examples wire the panel
+behind `VITE_DEVTOOLS=true` / `--mode devtools`; `pnpm dev:devtools` opens the core one.
+
+### Headless hook
+
+```tsx
+import { useDevtools } from '@blaze-cache/devtools-react';
+
+const { caches, selected, snapshot, events, actions, rows, loadMore } = useDevtools({
+  caches: [cache],
+});
+```
+
+The hook is a thin `useSyncExternalStore` binding over `DevtoolsStore`; both are exported,
+so an app can build its own UI without importing the panel. With `enabled: false` it
+attaches nothing — no listeners, snapshots or timers.
 
 ## axios
 

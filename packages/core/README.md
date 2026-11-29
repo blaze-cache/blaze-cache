@@ -180,6 +180,30 @@ the only O(n) path. It permits `cursor` and an optional `where` post-filter, but
 `includeValues: true` returns live by-reference values and requires both `maxEntries` and
 `maxValueBytes` caps. Indexes are off by default and add nothing to the hot path.
 
+### On-disk queries (0.5.0-beta.2)
+
+Persistence schema v2 keeps payloads in a companion `values` store, keyed by the same
+composite id as the metadata row. The built-in adapter adds `tags` (multiEntry) and
+`expiresAt` indexes and exposes an optional paged read:
+
+```ts
+const page = await cache.persistence.scan?.({ prefix: 'user:' }, { limit: 100 });
+// page.rows: metadata only — { key, tags, ttlMs, expiresAt, storedAt, size }
+const next = await cache.persistence.scan?.(
+  { prefix: 'user:' },
+  {
+    limit: 100,
+    cursor: page?.nextCursor,
+  },
+);
+```
+
+`scan()` uses index cursors, never `getAll()` over the namespace, and never reads a value
+blob. `nextCursor` is the last key of the page, so a mutation of that key does not reset
+paging. Custom adapters may omit it — `cache.persistence.scan` is then `undefined`, which
+is how the devtools panel detects the bounded-snapshot fallback. v1 rows are migrated
+eagerly on the versionchange transaction; a newer schema still resets only its namespace.
+
 ## The `@blaze-cache/core/shared` subpath
 
 A wasm-free, server-safe subpath holding the redaction patterns (`REDACT_KEY_PATTERNS`,
