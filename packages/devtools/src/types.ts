@@ -6,7 +6,11 @@ import type {
   PersistenceStats,
   QueryOptions,
   QueryResult,
+  SetOptions,
+  TouchOptions,
 } from '@blaze-cache/core';
+
+import type { DevtoolsActions } from './actions.js';
 
 import type { DevtoolsEnvelope } from './protocol.js';
 import type { ValueSummary } from './summarizer.js';
@@ -41,6 +45,85 @@ export interface DevtoolsCacheLike {
   query?(filter: QueryOptions): QueryResult;
   /** Optional: used for value summaries without recording hits. */
   peek?(key: string): unknown;
+}
+
+/**
+ * The persistence control as actions see it — {@link DevtoolsCacheLike.persistence} with
+ * the three operations a panel can run. A cache created without `persistence` has no such
+ * property, and every action reports that rather than degrading to a silent no-op.
+ */
+export interface DevtoolsPersistenceLike {
+  stats(): PersistenceStats;
+  readonly enabled: boolean;
+  readonly generation: string;
+  flush(): Promise<void>;
+  clear(): Promise<void>;
+  hydrate(): Promise<void>;
+  rotate(generation: string): Promise<void>;
+  /**
+   * Optional paged, metadata-only disk read (0.5.0-beta.2, `CachePersistence.scan`).
+   *
+   * Present on caches whose adapter implements it — the built-in IndexedDB adapter does.
+   * The panel reads entries through it so a 100k-row cache never materialises a 100k-row
+   * array; a cache without it falls back to the bounded snapshot. Values are never part of
+   * a page: the inspector summarizes what the metadata row points at, lazily.
+   */
+  scan?(
+    filter: DevtoolsScanFilter,
+    options: { cursor?: string; limit: number },
+  ): Promise<DevtoolsScanPage>;
+}
+
+/** On-disk page filter — the metadata-only subset of the query contract a panel needs. */
+export interface DevtoolsScanFilter {
+  prefix?: string;
+  /** ANDed tag constraints, same semantics as `QueryTagFilter`. */
+  tags?: { any?: readonly string[]; all?: readonly string[]; none?: readonly string[] };
+  /** Remaining-TTL window in ms — the expiry filter, same semantics as `QueryTtlRange`. */
+  ttlRange?: { min?: number; max?: number };
+  /** Optional allow-list: only these keys are considered. */
+  keys?: readonly string[];
+}
+
+/** One metadata row from {@link DevtoolsPersistenceLike.scan}. Never carries a value. */
+export interface DevtoolsScanRow {
+  key: string;
+  tags: string[];
+  /** Remaining TTL in ms, or `null` for a permanent entry. */
+  ttlMs: number | null;
+  /** Absolute expiry as epoch ms, or `null` for a permanent entry. */
+  expiresAt: number | null;
+  /** `Date.now()` at write time. */
+  storedAt: number;
+  /** Approximate byte size when known; absent for opaque externrefs without a size hint. */
+  size?: number;
+}
+
+/** One page of metadata rows. `nextCursor` is the opaque last-key anchor, `null` when done. */
+export interface DevtoolsScanPage {
+  rows: DevtoolsScanRow[];
+  nextCursor: string | null;
+  /** `true` when `limit` cut the page short. Present on the built-in adapter. */
+  truncated?: boolean;
+}
+
+/**
+ * The surface the 12 panel actions need: {@link DevtoolsCacheLike} plus the mutating
+ * methods. `BlazeCache` satisfies it; a read-only double deliberately does not, and
+ * {@link createActions} says so with one clear error instead of failing per call.
+ *
+ * Every method matches the cache's own signature — no wrapper logic, so a panel action
+ * reaches 0.4.0's multi-tab broadcast through exactly the path a local write takes.
+ */
+export interface DevtoolsMutableCacheLike extends DevtoolsCacheLike {
+  set(key: string, value: unknown, options?: SetOptions): void;
+  delete(key: string): boolean;
+  clear(): void;
+  invalidateTags(...tags: string[]): string[];
+  prune(): string[];
+  touch(key: string, options?: TouchOptions): boolean;
+  resetStats(): void;
+  persistence?: DevtoolsPersistenceLike;
 }
 
 /** One event in the ring buffer. Never carries the live value. */
@@ -94,6 +177,12 @@ export interface SnapshotOptions {
   maxValueBytes?: number;
   /** Overrides the handle's `valueMode` for this snapshot. */
   valueMode?: DevtoolsValueMode;
+  /**
+   * Skip entry rows entirely (default `false`). A paged panel that has `scan()` uses this:
+   * it still gets stats, capacity and persistence counters, but neither `query()` nor
+   * `entries()` is asked for a whole-cache array. `totalEntries` comes from `size()`.
+   */
+  noEntries?: boolean;
 }
 
 /** A live attachment. Detach exactly once; after that the handle is a no-op. */
@@ -111,6 +200,12 @@ export interface DevtoolsHandle {
   events(): readonly DevtoolsEvent[];
   /** Subscribes to new events on this handle. Returns an unsubscribe function. */
   onEvent(listener: (event: DevtoolsEvent) => void): () => void;
+  /**
+   * The 12 panel actions bound to the observed cache (0.5.0-beta.2). Throws when the
+   * cache has been collected, or when it exposes no mutating surface. The bundle stays
+   * valid across `detach()` — actions are a capability of the cache, not of the observer.
+   */
+  actions(): DevtoolsActions;
   /** Removes this handle's listener, restoring the cache's prior drop-log state. */
   detach(): void;
 }

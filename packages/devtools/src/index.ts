@@ -8,6 +8,13 @@
  * @packageDocumentation
  */
 export { attach, detach, dispose, list, onEvent } from './registry.js';
+export { createActions, parseActionValue } from './actions.js';
+export type {
+  ActionSetOptions,
+  ActionSummaryOptions,
+  ActionValueParse,
+  DevtoolsActions,
+} from './actions.js';
 export {
   createEnvelope,
   isDevtoolsEnvelope,
@@ -27,6 +34,11 @@ export type {
   DevtoolsCacheLike,
   DevtoolsEvent,
   DevtoolsHandle,
+  DevtoolsMutableCacheLike,
+  DevtoolsPersistenceLike,
+  DevtoolsScanFilter,
+  DevtoolsScanPage,
+  DevtoolsScanRow,
   DevtoolsSnapshot,
   DevtoolsSnapshotPayload,
   DevtoolsValueMode,
