@@ -426,4 +426,25 @@ describe('snapshot builder', () => {
     assert.equal(snapshot.payload.totalEntries, 1);
     assert.deepEqual(snapshot.payload.entries[0].key, 'a');
   });
+
+  it('noEntries gives a paged panel stats without reading the cache contents', () => {
+    let entriesCalls = 0;
+    const cache = fakeCache({
+      values: { a: 1, b: 2 },
+      extra: {
+        entries() {
+          entriesCalls += 1;
+          return [];
+        },
+        query() {
+          throw new Error('query() must not be called either');
+        },
+      },
+    });
+    const snapshot = buildSnapshot(cache, { cacheId: 'c', clientId: 'cl' }, { noEntries: true });
+    assert.equal(entriesCalls, 0);
+    assert.deepEqual(snapshot.payload.entries, []);
+    assert.equal(snapshot.payload.totalEntries, 2, 'size() supplies the overview total');
+    assert.equal(snapshot.payload.stats.hits, 3, 'stats are still present');
+  });
 });
