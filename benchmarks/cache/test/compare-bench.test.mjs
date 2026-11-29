@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const run = promisify(execFile);
 const SCRIPT = fileURLToPath(new URL('../../../scripts/compare-bench.mjs', import.meta.url));
 
-function row(adapter, nsPerOp) {
+function row(adapter, nsPerOp, samples) {
   return {
     environment: { runtime: 'node' },
     payload: 'tiny',
@@ -22,6 +22,7 @@ function row(adapter, nsPerOp) {
     scenario: 'get-hit',
     adapter,
     nsPerOp,
+    ...(samples === undefined ? {} : { samples }),
   };
 }
 
@@ -76,5 +77,42 @@ describe('bench:ci regression gate', () => {
     const { stdout } = await compareReports(current, baseline);
     assert.match(stdout, /bench:ci passed/);
     assert.match(stdout, /1 new rows \(no baseline\)/);
+  });
+
+  it('ignores one-sided noise spikes in a single adapter', async () => {
+    // The reported case: two clean samples then three contended ones. The median drifted
+    // to the slow cluster and made an unchanged adapter look 60% slower.
+    const baseline = {
+      rows: [row('Map', 32, [32, 32, 31, 32, 32]), row('blaze-cache', 44, [43, 44, 45, 45, 44])],
+    };
+    const current = {
+      rows: [row('Map', 32, [32, 32, 31, 32, 33]), row('blaze-cache', 79, [45, 46, 94, 100, 79])],
+    };
+    const { stdout } = await compareReports(current, baseline);
+    assert.match(stdout, /bench:ci passed/);
+  });
+
+  it('ignores a uniformly slower runner by scaling each report by its own peers', async () => {
+    const baseline = { rows: [row('Map', 100), row('blaze-cache', 200)] };
+    const current = { rows: [row('Map', 150), row('blaze-cache', 300)] };
+    const { stdout } = await compareReports(current, baseline);
+    assert.match(stdout, /bench:ci passed/);
+  });
+
+  it('still fails when every sample of one adapter is genuinely slower', async () => {
+    const baseline = {
+      rows: [row('Map', 100, [100, 100, 100]), row('blaze-cache', 100, [100, 100, 100])],
+    };
+    const current = {
+      rows: [row('Map', 100, [100, 100, 100]), row('blaze-cache', 150, [150, 150, 150])],
+    };
+    await assert.rejects(
+      () => compareReports(current, baseline),
+      (error) => {
+        assert.equal(error.code, 1);
+        assert.match(error.stderr, /regressed by more than 20%/);
+        return true;
+      },
+    );
   });
 });
