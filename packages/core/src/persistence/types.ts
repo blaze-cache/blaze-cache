@@ -1,3 +1,5 @@
+import type { QueryTagFilter, QueryTtlRange } from '../query.js';
+
 /**
  * A row as written to durable storage.
  *
@@ -31,6 +33,81 @@ export interface PersistenceWriteOps {
 }
 
 /**
+ * The on-disk counterpart of `QueryOptions`' filter half: the constraints
+ * {@link CachePersistence.scan} can answer straight from storage.
+ *
+ * It deliberately mirrors `prefix` / `tags: { any, all, none }` / `ttlRange` from
+ * `query.ts` (same shapes, same AND semantics) so the async `queryAsync()` added in
+ * Stage 4 can delegate to `scan()` without translating anything. What it leaves out is
+ * everything that only makes sense in memory: `keys` allow-lists, `where`, `fullScan`,
+ * `includeValues` and the byte/row caps — a disk scan is always metadata-only and always
+ * bounded by `limit`.
+ *
+ * `ttlRange` keeps the `QueryTtlRange` meaning: **remaining** TTL in milliseconds, not the
+ * absolute deadline. A `min` alone includes never-expiring rows (infinite remaining TTL);
+ * any `max` excludes them. Because IndexedDB only indexes valid keys, never-expiring rows
+ * carry `expiresAt: null` and are simply absent from the on-disk `expiresAt` index — the
+ * built-in adapter accounts for that while scanning.
+ */
+export interface ScanFilter {
+  /** Only keys starting with this prefix (matched on the composite primary key). */
+  prefix?: string;
+  /** Tag constraints, ANDed with the other filters — same semantics as `QueryTagFilter`. */
+  tags?: QueryTagFilter;
+  /** Remaining-TTL window in ms — same semantics as `QueryTtlRange`. */
+  ttlRange?: QueryTtlRange;
+}
+
+/**
+ * One matching row from {@link CachePersistence.scan} — **metadata only**.
+ *
+ * There is deliberately no `value` field: a scan must never structured-clone (or even
+ * read) a stored payload, which is what makes paging a large cache cheap. `size` is the
+ * best-effort byte estimate stamped on the metadata row at write time; `expiresAt` is the
+ * absolute deadline in ms (`Date.now()` domain) or `null` for never-expiring rows.
+ */
+export interface ScanRow {
+  key: string;
+  tags: string[];
+  ttlMs: number | null;
+  storedAt: number;
+  expiresAt: number | null;
+  size?: number;
+}
+
+/** Paging controls for {@link CachePersistence.scan}. */
+export interface ScanPageOptions {
+  /**
+   * Page size — a positive integer, required so no call can accidentally walk the whole
+   * namespace (mirrors `QueryOptions.limit`).
+   */
+  limit: number;
+  /**
+   * The `nextCursor` of the previous page: the last primary key of that page. Resumption
+   * restarts **after** it in ascending key order, so the anchor survives deletion of the
+   * anchor key itself and of any row around it.
+   */
+  cursor?: string;
+}
+
+/** One page of {@link CachePersistence.scan} results. */
+export interface ScanPage {
+  rows: ScanRow[];
+  /**
+   * The last primary key of this page when more matches follow — pass it back as
+   * `cursor` for the next page; `null` when the walk is finished. A page is never
+   * re-anchored on a row it did not return, so a full page with no further match still
+   * reports `nextCursor: null` (the adapter looks one match ahead to know).
+   */
+  nextCursor: string | null;
+  /**
+   * `true` exactly when `limit` cut the page short while matches remained — the same
+   * meaning as `QueryResult.truncated`, and implied by `nextCursor !== null`.
+   */
+  truncated: boolean;
+}
+
+/**
  * Pluggable storage backend used for write-through persistence.
  *
  * {@link indexedDbPersistence} ships with the package, but the interface is deliberately
@@ -57,6 +134,30 @@ export interface CachePersistence {
    * diff, and any explicit `delete`/`invalidateTags`/`prune` still reaches `remove`.
    */
   keys?(): Promise<string[]>;
+  /**
+   * One page of **metadata-only** entries straight from storage, in ascending key order.
+   *
+   * Optional, like `keys`/`write` — a custom adapter that has no indexes, no cursor and no
+   * use for a paged entry table can simply omit it, and everything that only needs
+   * `load`/`save`/`remove`/`clear` keeps working unchanged. Consumers must treat a missing
+   * `scan` as "this backend cannot page" (Stage 4's `queryAsync()` and the devtools entry
+   * table fall back to `load()` + in-memory filtering, which is the pre-scan behaviour).
+   *
+   * Contract when present:
+   *
+   * * **Metadata rows only.** The returned {@link ScanRow}s never carry a `value` — a scan
+   *   must not read, clone or ship stored payloads, only the small row beside them.
+   * * **On-disk filtering.** `prefix`/`tags`/`ttlRange` are answered by key ranges and
+   *   index cursors (never a `getAll()` over the namespace), so a 100k-entry cache pages
+   *   without materialising 100k rows. `queryAsync()` relies on this to stay O(page).
+   * * **Paging.** `limit` bounds the page; `nextCursor` is the opaque last primary key of
+   *   the page (ascending key order) and survives mutations around the anchor. Pass it
+   *   back as `cursor` until it comes back `null`.
+   * * **Ordering/consistency.** Rows come back sorted by their stored key; rows written or
+   *   removed while paging may or may not be seen by later pages, but rows already
+   *   returned are never duplicated by resuming.
+   */
+  scan?(filter: ScanFilter, options: ScanPageOptions): Promise<ScanPage>;
   /**
    * Applies a whole flush — `clear` + `save` + `remove` — as **one unit of work**.
    *
@@ -191,6 +292,14 @@ export interface PersistenceControl {
   hydrate(): Promise<void>;
   /** A snapshot of persistence's state and counters. */
   stats(): PersistenceStats;
+  /**
+   * Paged, metadata-only read from the attached adapter, when it supports one.
+   *
+   * Present only when `CachePersistence.scan` exists — a getter on the control object, so
+   * a custom adapter without it keeps working and consumers can feature-detect cleanly.
+   * Devtools uses it for the entry table; Stage 4's `queryAsync()` will delegate here too.
+   */
+  scan?: (filter: ScanFilter, options: ScanPageOptions) => Promise<ScanPage>;
   /**
    * Rotates the persistence generation — call this on logout/login.
    *
