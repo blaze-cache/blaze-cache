@@ -13,6 +13,7 @@
   "dependencies": {
     "@blaze-cache/axios": "workspace:*",
     "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/devtools-react": "workspace:*",
     "axios": "^1.21.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

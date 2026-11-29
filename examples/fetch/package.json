@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/devtools-react": "workspace:*",
     "@blaze-cache/fetch": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

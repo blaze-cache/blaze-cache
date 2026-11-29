@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/devtools-react": "workspace:*",
     "@blaze-cache/ky": "workspace:*",
     "ky": "^2.2.0",
     "react": "^19.0.0",
