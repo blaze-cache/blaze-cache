@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { DevtoolsPanel } from '@blaze-cache/devtools-react'
 
 import { createExampleCache } from './blaze.js'
 import type { ExampleStorage } from './blaze.js'
@@ -47,6 +48,18 @@ function describe(event: CacheEvent<string>): string {
 
 const truncate = (value: string, limit = 48): string =>
   value.length > limit ? `${value.slice(0, limit)}…` : value
+
+/**
+ * The panel follows the live cache instance: this playground recreates the cache when the
+ * storage/sync/persistence options change, so a module-level `cache` would go stale.
+ *
+ * `VITE_DEVTOOLS=true` (set by the root `dev:devtools` script) opts in during development;
+ * `MODE === 'devtools'` is the equivalent Vite-mode knob. Production builds never render
+ * it — independently of this flag, the package's own `PROD` gate renders nothing.
+ */
+const devtoolsEnabled =
+  import.meta.env.DEV &&
+  (import.meta.env.VITE_DEVTOOLS === 'true' || import.meta.env.MODE === 'devtools')
 
 export default function App() {
   // The cache is recreated when the storage mode changes: values move between the Rust slab
@@ -435,6 +448,8 @@ export default function App() {
           ))}
         </ol>
       </section>
+
+      <DevtoolsPanel cache={cache ?? undefined} enabled={devtoolsEnabled} label="playground" />
     </main>
   )
 }

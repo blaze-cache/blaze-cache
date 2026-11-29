@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/devtools-react": "workspace:*",
     "@blaze-cache/ofetch": "workspace:*",
     "ofetch": "^1.5.1",
     "react": "^19.0.0",
