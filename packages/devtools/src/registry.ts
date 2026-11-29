@@ -3,8 +3,10 @@ import type { CacheEvent } from '@blaze-cache/core';
 import { REDACT_KEY_PATTERNS } from '@blaze-cache/core/shared';
 
 import { EventFeed } from './feed.js';
+import { createActions } from './actions.js';
 import { makeId } from './protocol.js';
 import { buildSnapshot } from './snapshot.js';
+import type { DevtoolsActions } from './actions.js';
 import type {
   AttachOptions,
   DevtoolsCacheLike,
@@ -17,6 +19,13 @@ import type {
 const registry = new Map<string, Handle>();
 const cacheIds = new WeakMap<object, string>();
 const globalListeners = new Set<(event: DevtoolsEvent) => void>();
+/**
+ * One action bundle per cache, so React-style consumers see a stable identity across
+ * renders. Keyed weakly: a bundle closes over its cache, so caching it *on the handle*
+ * would pin exactly what `#ref` exists to keep weak — the WeakMap's key is the only strong
+ * reference and it disappears with the cache.
+ */
+const actionBundles = new WeakMap<DevtoolsCacheLike, DevtoolsActions>();
 
 /** The default ring-buffer size — the same one `EventFeed` gets when `maxEvents` is omitted. */
 const DEFAULT_MAX_EVENTS = 500;
@@ -152,6 +161,17 @@ class Handle implements DevtoolsHandle {
 
   onEvent(listener: (event: DevtoolsEvent) => void): () => void {
     return this.#feed.onEvent(listener);
+  }
+
+  actions(): DevtoolsActions {
+    const cache = this.deref();
+    if (!cache) throw new Error('[blaze-cache/devtools] the observed cache has been collected.');
+    let bundle = actionBundles.get(cache);
+    if (bundle === undefined) {
+      bundle = createActions(cache);
+      actionBundles.set(cache, bundle);
+    }
+    return bundle;
   }
 
   detach(): void {
