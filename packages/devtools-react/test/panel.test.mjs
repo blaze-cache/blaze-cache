@@ -1,0 +1,185 @@
+/** 0.5.0-beta.2 devtools-react: SSR-safe rendering and the presentational surface. */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { createElement as h } from 'react';
+import { renderToString } from 'react-dom/server';
+
+import {
+  DevtoolsPanel,
+  Entries,
+  Feed,
+  Overview,
+  PersistencePanel,
+  SetForm,
+} from '../dist/index.js';
+
+/** Minimal structural cache: SSR never runs effects, so no action is ever performed. */
+function fakeCache() {
+  const listeners = new Set();
+  return {
+    onCalls: 0,
+    on(listener) {
+      this.onCalls += 1;
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    off(listener) {
+      listeners.delete(listener);
+    },
+    stats: () => ({ hits: 1, misses: 0, size: 0, capacity: 10, hitRate: 1 }),
+    size: () => 0,
+    capacity: () => 10,
+    keys: () => [],
+    entry: () => undefined,
+    entries: () => [],
+    ttl: () => null,
+    tagsOf: () => [],
+  };
+}
+
+const stats = {
+  hits: 42,
+  misses: 8,
+  evictions: 2,
+  expirations: 1,
+  invalidations: 0,
+  size: 3,
+  capacity: 100,
+  hitRate: 0.84,
+};
+const persistence = {
+  enabled: true,
+  generation: '',
+  hydrates: 1,
+  restored: 3,
+  skipped: 0,
+  flushes: 5,
+  recordsWritten: 12,
+  aborted: 0,
+  rotations: 1,
+  errors: 0,
+  lastError: null,
+  lastFlushAt: 1,
+  lastHydrateAt: 2,
+  pending: 2,
+};
+const snapshot = { kind: 'snapshot', payload: { stats, persistence } };
+const noop = () => {};
+
+describe('DevtoolsPanel', () => {
+  it('renders nothing and attaches nothing when explicitly disabled', () => {
+    const cache = fakeCache();
+    const html = renderToString(h(DevtoolsPanel, { cache, enabled: false, defaultOpen: true }));
+    assert.equal(html, '');
+    assert.equal(cache.onCalls, 0);
+  });
+
+  it('renders the scoped stylesheet, toggle and all four tabs without a DOM', () => {
+    const html = renderToString(
+      h(DevtoolsPanel, { cache: fakeCache(), enabled: true, defaultOpen: true, label: 'demo' }),
+    );
+    assert.match(html, /blaze-devtools--bottom-right/);
+    assert.match(html, /data-blaze-devtools/);
+    assert.match(html, /Toggle Blaze Cache devtools/);
+    for (const tab of ['overview', 'entries', 'events', 'persistence']) {
+      assert.match(html, new RegExp(`>${tab}</button>`));
+    }
+  });
+});
+
+describe('presentational components', () => {
+  it('overview shows the stats cards and the guarded actions', () => {
+    const html = renderToString(
+      h(Overview, { snapshot, actions: null, run: noop, commit: noop, onRefresh: noop }),
+    );
+    for (const label of [
+      'hits',
+      'misses',
+      'hit rate',
+      'size / capacity',
+      'pending flushes',
+      'storage errors',
+    ]) {
+      assert.match(html, new RegExp(label));
+    }
+    assert.match(html, /84%/);
+    assert.match(html, /Invalidate/);
+  });
+
+  it('event feed filters and renders keys with tab attribution', () => {
+    const events = [
+      { type: 'set', key: 'user:1', ts: 1700000000000, tabId: 'tab-one', clientId: 'client-one' },
+      { type: 'clear', ts: 1700000000001, tabId: 'tab-one', clientId: 'client-one' },
+    ];
+    const html = renderToString(h(Feed, { events, filter: 'all', onFilter: noop }));
+    assert.match(html, /user:1/);
+    assert.match(html, /clear/);
+    assert.match(html, /tab-o/);
+  });
+
+  it('entry table shows keys, tags, paging and the summary inspector', () => {
+    const rows = [
+      { key: 'user:1', tags: ['user'], ttlMs: 5000, expiresAt: null, storedAt: 0, size: 128 },
+      { key: '[redacted]', tags: [], ttlMs: null, expiresAt: null, storedAt: 0, size: 4 },
+    ];
+    const html = renderToString(
+      h(
+        Entries,
+        {
+          rows,
+          now: Date.now(),
+          inspector: {
+            kind: 'object',
+            name: 'Object',
+            entries: [['name', { kind: 'string', value: 'Ada' }]],
+          },
+          selectedKey: 'user:1',
+          nextCursor: 'user:1',
+          loading: false,
+          onSelect: noop,
+          onLoadMore: noop,
+          onTouch: noop,
+          onDelete: noop,
+          onEdit: noop,
+        },
+        h(SetForm, { onSubmit: noop }),
+      ),
+    );
+    assert.match(html, /user:1/);
+    assert.match(html, /blaze-devtools__tag/);
+    assert.match(html, /Load more/);
+    assert.match(html, /value inspector/);
+    assert.match(html, /Set entry/);
+    // A redacted row has no per-key buttons — the label is not a usable cache key.
+    const redactedCell = html.split('[redacted]')[1] ?? '';
+    assert.doesNotMatch(redactedCell.slice(0, 400), /delete/);
+  });
+
+  it('set form honours the chosen parse mode instead of a prefilled draft', () => {
+    const html = renderToString(
+      h(SetForm, {
+        draft: { key: 'note', value: 'nothing special', parse: 'text' },
+        onSubmit: noop,
+      }),
+    );
+    assert.match(html, /value="text"/);
+    assert.match(html, /selected/, 'the visible choice is the selected option');
+    assert.match(html, /nothing special/);
+  });
+
+  it('persistence tab exposes flush/hydrate/rotate and the counters', () => {
+    const html = renderToString(
+      h(PersistencePanel, {
+        stats: persistence,
+        actions: null,
+        run: noop,
+        commit: noop,
+        onRotate: noop,
+      }),
+    );
+    assert.match(html, /pending/);
+    assert.match(html, /Flush/);
+    assert.match(html, /Hydrate/);
+    assert.match(html, /Rotate/);
+  });
+});
