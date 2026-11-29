@@ -94,7 +94,13 @@ export function buildSnapshot(
   const maxValueBytes = Math.max(1, Math.floor(options.maxValueBytes ?? 64 * 1024));
   const mode = options.valueMode ?? context.valueMode ?? 'summary';
 
-  const { rows, totalEntries } = readRows(cache, maxEntries);
+  // A paged consumer reads rows straight from `scan()`. Asking for a snapshot row here
+  // would defeat the point: `entries()` materialises the whole cache before we slice it.
+  // `size()` is the O(1) total the overview card needs.
+  const { rows, totalEntries } =
+    options.noEntries === true
+      ? { rows: [] as SnapshotRow[], totalEntries: cache.size() }
+      : readRows(cache, maxEntries);
 
   const entries: SnapshotEntry[] = [];
   let bytes = 0;
