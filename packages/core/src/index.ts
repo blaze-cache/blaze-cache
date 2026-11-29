@@ -47,6 +47,10 @@ export type {
   PersistenceStats,
   PersistenceWriteMode,
   PersistenceWriteOps,
+  ScanFilter,
+  ScanPage,
+  ScanPageOptions,
+  ScanRow,
 } from './persistence/types.js';
 
 export { cacheKeyHash, safeStableStringify, stableStringify } from './utils.js';

@@ -39,6 +39,8 @@ import type {
   PersistenceOptions,
   PersistenceStats,
   PersistenceWriteMode,
+  ScanFilter,
+  ScanPageOptions,
 } from './persistence/types.js';
 
 /** Entries held when `capacity` is not given. */
@@ -357,6 +359,15 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       hydrate: () => this.#controlHydrate(),
       rotate: (generation: string) => this.#rotate(generation),
       stats: () => this.#persistenceStats(),
+      // A getter, not an eager method: only adapters that implement `scan` expose it, so
+      // devtools can feature-detect without having to know the concrete adapter.
+      get scan() {
+        const adapter = self.#persist;
+        const scan = adapter?.scan;
+        if (scan === undefined) return undefined;
+        return (filter: ScanFilter, options: ScanPageOptions) =>
+          scan.call(adapter, filter, options);
+      },
     };
   }
 
