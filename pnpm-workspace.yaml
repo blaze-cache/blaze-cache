@@ -9,3 +9,7 @@ overrides:
   # sensitive headers on cross-realm sensitiveHeaders. Transitive via axios;
   # pnpm 11 ignores package.json#pnpm.overrides (pnpm/pnpm#11536), so it lives here.
   follow-redirects: '^1.16.3'
+  # GHSA-ghv9-86vm-4v8m: cross-spawn <7.1.0 lets batch files on Windows inject
+  # commands. Transitive via eslint (dev-only, never shipped); eslint's ^7.0.6
+  # range accepts the patched 7.1.x line.
+  cross-spawn: '^7.1.0'
