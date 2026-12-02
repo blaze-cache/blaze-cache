@@ -192,6 +192,53 @@ the default never copies values at all — so it is a **capability** (genuine ze
 binary payloads that must live in linear memory), not a speed win on these workloads. Both stay
 opt-in for exactly this reason; enabling them is a deliberate trade, not an upgrade.
 
+## Stage 3 (beta.3): devtools panel attached vs detached
+
+Same-run A/B on one machine: the full browser suite at its default budget (capacity
+10 000, 7 samples × ~120 ms, small/object) run twice back to back — once detached, once
+with `--devtools` mounting the real `@blaze-cache/devtools-react` panel (open, single-tab
+defaults) on every blaze cache the registry creates. Rival stores have no event bus, so
+the panel never observes them and they double as the control group. Raw outputs:
+[`beta3-devtools-detached.json`](../../benchmarks/results/beta3-devtools-detached.json)
+and [`beta3-devtools-attached.json`](../../benchmarks/results/beta3-devtools-attached.json);
+reproduce with the commands in
+[`benchmarks/browser/README.md`](../../benchmarks/browser/README.md#devtools-overhead---devtools).
+
+**Detached matches baseline — the gate.** Every rival row moves by −5%…+8%, inside its
+own spread, and blaze's headline sits at 206.6 ns/op against the published 208.6. The
+harness is stable; everything below is the panel, not the machine. (This section uses the
+default sample budget; the Stage 4 rows used `--quick` — compare within each section.)
+
+`ns/op` on the blaze rows only, attached against detached:
+
+| Scenario                 | detached | attached |        Δ | events the op emits        |
+| ------------------------ | -------: | -------: | -------: | -------------------------- |
+| `fill`                   |    125.2 |    1.9µs |   +1440% | one `set`                  |
+| `get-hit`                |     95.4 |    1.9µs |   +1906% | one `hit`                  |
+| `get-miss`               |     82.8 |    1.9µs |   +2164% | one `miss`                 |
+| `mixed-90-10`            |    123.5 |    2.2µs |   +1659% | one, on average            |
+| `full-featured`          |    206.6 |    2.3µs |    +991% | one `set`                  |
+| `ttl-churn`              |     95.4 | 121.2µs¹ | +126969% | one `expire` (async²)      |
+| `eviction-pressure`      |    227.9 |    5.1µs |   +2149% | `set` + `evict`            |
+| `tag-invalidation-scale` |     65.7 |    1.8µs |   +2706% | one `hit`                  |
+| `persistence-flush`      |    1.5µs |    1.5µs |      +1% | none (flush emits nothing) |
+| `hydration`              |    161.7 |    162.1 |      +0% | none (restore emits none)  |
+
+¹ ±46% spread, and a second run reproduced the magnitude (120.9 µs ±45%) — the noise is
+render timing, not drift. ² `ttl-churn` is the suite's only async lifetime scenario: its
+`await`ed op yields between iterations, so the panel's per-event render lands _inside_
+the timed section. Treat that row as an upper bound that includes a full render per op,
+not as a cache cost.
+
+**What the attached column actually measures:** ~1.9 µs of main thread per cache
+_event_ — reads emit `hit`/`miss` exactly like writes emit `set`, and the panel's one
+listener records each (feed append → store emit → React schedule). The arithmetic closes:
+one event per op costs ~1.9 µs, two cost 5.1 µs, and event-free paths (`flush`,
+`hydrate`) move by at most +1%. At a real app's event rate that is ~2 µs per mutation —
+about 0.2% of one core at 1 000 events/s. A synthetic tight loop that does nothing _but_
+emit events will show roughly an order of magnitude on its blaze rows; the rival control
+rows prove nothing else on the page moved.
+
 ## Stage 4: final speed optimization (before/after)
 
 Same-run A/B: the committed pre-Stage-4 tree was built in a temporary worktree and measured
