@@ -5,6 +5,11 @@
 **Scope:** Rust/WASM core, TypeScript packages, CI/CD workflows, dependency tree, git history
 **Authorization:** Assessment performed locally against the project's own source and build artifacts.
 
+> **Scope note (0.5.0-beta.3):** this assessment predates the devtools panel. The panel's
+> own threat model — what it reads, redaction, the CI-enforced no-network/no-eval rules,
+> and cross-tab transport — is documented separately in
+> [`devtools-threat-model.md`](./devtools-threat-model.md).
+
 ---
 
 ## 1. Executive summary
