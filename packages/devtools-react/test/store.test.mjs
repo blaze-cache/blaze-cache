@@ -214,6 +214,30 @@ describe('DevtoolsStore', () => {
     unsub();
   });
 
+  it('coalesces an event burst into one rebuild on the default cadence', async () => {
+    const cache = fakeCache();
+    const store = new DevtoolsStore(); // no refreshMs: the 250 ms default window
+    store.attach(cache);
+    await store.refresh();
+
+    // Count rebuilds where they happen: every snapshot asks the cache for stats.
+    const stats = cache.stats;
+    let rebuilds = 0;
+    cache.stats = () => {
+      rebuilds += 1;
+      return stats();
+    };
+
+    for (let i = 0; i < 5; i += 1) cache.fire('set', `burst:${i}`);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(rebuilds, 1, 'five events in one window produce exactly one rebuild');
+
+    cache.fire('set', 'after-the-window');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(rebuilds, 2, 'the next window rebuilds once more');
+    store.dispose();
+  });
+
   it('reads metadata pages from scan() and never calls entries()', async () => {
     const calls = [];
     const cache = fakeCache({

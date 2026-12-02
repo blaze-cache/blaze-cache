@@ -83,7 +83,12 @@ interface Attached {
 }
 
 const DEFAULT_MAX_ENTRIES = 100;
-const DEFAULT_REFRESH_MS = 100;
+/**
+ * The event-to-rebuild window: 250 ms (4 Hz). The feed still updates per event — only
+ * the snapshot rebuild is coalesced — so a busy cache cannot rebuild faster than the
+ * panel can be read. Opt out per store with `refreshMs`.
+ */
+const DEFAULT_REFRESH_MS = 250;
 
 const EMPTY_STATE: DevtoolsStoreState = {
   caches: [],

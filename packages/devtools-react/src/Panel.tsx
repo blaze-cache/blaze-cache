@@ -277,7 +277,14 @@ export function DevtoolsPanel({
                 <SetForm key={draftVersion} draft={draft} onSubmit={submitSet} />
               </Entries>
             )}
-            {tab === 'events' && <Feed events={dev.events} filter={filter} onFilter={setFilter} />}
+            {tab === 'events' && (
+              <Feed
+                events={dev.events}
+                filter={filter}
+                onFilter={setFilter}
+                maxEvents={maxEvents}
+              />
+            )}
             {tab === 'persistence' && (
               <PersistencePanel
                 stats={dev.snapshot?.payload.persistence ?? null}

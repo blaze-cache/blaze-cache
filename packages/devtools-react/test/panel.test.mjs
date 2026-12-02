@@ -183,6 +183,25 @@ describe('presentational components', () => {
     assert.match(html, /tab-o/);
   });
 
+  it('feed renders the last maxEvents rows and keeps the historical default', () => {
+    const events = Array.from({ length: 5 }, (_, index) => ({
+      type: 'set',
+      key: `k${index}`,
+      ts: 1_700_000_000_000 + index,
+      tabId: 'tab-one',
+      clientId: 'client-one',
+    }));
+    const countItems = (html) => (html.match(/<li/g) ?? []).length;
+
+    const all = renderToString(h(Feed, { events, filter: 'all', onFilter: noop }));
+    assert.equal(countItems(all), 5, 'the default cap still shows everything here');
+
+    const capped = renderToString(h(Feed, { events, filter: 'all', onFilter: noop, maxEvents: 2 }));
+    assert.equal(countItems(capped), 2, 'maxEvents bounds what the feed renders');
+    assert.match(capped, />k4</, 'the newest events are the ones kept');
+    assert.doesNotMatch(capped, />k0</, 'the oldest events are the ones dropped');
+  });
+
   it('entry table shows keys, tags, paging and the summary inspector', () => {
     const rows = [
       { key: 'user:1', tags: ['user'], ttlMs: 5000, expiresAt: null, storedAt: 0, size: 128 },
