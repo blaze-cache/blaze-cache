@@ -135,6 +135,8 @@ describe('cross-tab store aggregation', () => {
 
     b.selectTab(null);
     assert.equal(b.getState().targetTab, null);
+    assert.equal(b.getState().snapshot, null, 'the remote view is cleared immediately');
+    await delay(10);
     assert.equal(b.getState().snapshot?.payload.label, 'mine', 'the local view came back');
 
     a.release();

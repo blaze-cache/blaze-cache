@@ -7,6 +7,8 @@ import type {
   DevtoolsCacheLike,
   DevtoolsSnapshot,
   DevtoolsValueMode,
+  IdleScheduler,
+  IdleSnapshotControl,
   SnapshotEntry,
   SnapshotOptions,
 } from './types.js';
@@ -19,6 +21,14 @@ export interface BuildSnapshotContext {
   valueMode?: DevtoolsValueMode;
   tabId?: string;
 }
+
+/**
+ * Hard caps for one idle slice: neither the row count nor the elapsed time may be
+ * exceeded, so a slice of summarization work stays bounded no matter how large a single
+ * value turns out to be.
+ */
+const IDLE_SLICE_ROWS = 64;
+const IDLE_SLICE_MS = 4;
 
 /** Approximate serialized size of a summary, used only for the payload byte cap. */
 function summaryBytes(summary: unknown): number {
@@ -80,16 +90,27 @@ function readRows(
   }
 }
 
-/**
- * Builds a versioned snapshot message. Uses the cache's bounded `query()` when available
- * (the 0.5.0 query track), so the devtools panel never builds a 100k-row array; caches
- * without indexes use a bounded full scan instead.
- */
-export function buildSnapshot(
+/** Resumable ledger of one build: rows are summarized into `entries` in bounded slices. */
+interface SnapshotWork {
+  rows: SnapshotRow[];
+  totalEntries: number | undefined;
+  maxValueBytes: number;
+  mode: DevtoolsValueMode;
+  entries: SnapshotEntry[];
+  bytes: number;
+  truncatedBytes: boolean;
+  /** Index of the next row to summarize. */
+  index: number;
+  /** `true` once every row is summarized or the byte cap stopped the loop. */
+  done: boolean;
+}
+
+/** Reads the rows and opens the ledger — the shared setup of both builders. */
+function prepareWork(
   cache: DevtoolsCacheLike,
   context: BuildSnapshotContext,
-  options: SnapshotOptions = {},
-): DevtoolsSnapshot {
+  options: SnapshotOptions,
+): SnapshotWork {
   const maxEntries = Math.max(1, Math.floor(options.maxEntries ?? 100));
   const maxValueBytes = Math.max(1, Math.floor(options.maxValueBytes ?? 64 * 1024));
   const mode = options.valueMode ?? context.valueMode ?? 'summary';
@@ -102,10 +123,39 @@ export function buildSnapshot(
       ? { rows: [] as SnapshotRow[], totalEntries: cache.size() }
       : readRows(cache, maxEntries);
 
-  const entries: SnapshotEntry[] = [];
-  let bytes = 0;
-  let truncatedBytes = false;
-  for (const row of rows) {
+  return {
+    rows,
+    totalEntries,
+    maxValueBytes,
+    mode,
+    entries: [],
+    bytes: 0,
+    truncatedBytes: false,
+    index: 0,
+    done: false,
+  };
+}
+
+/**
+ * Summarizes at most `maxRows` rows, stopping early when `maxMs` of work elapses or the
+ * byte cap fills. Returns `true` when nothing is left to summarize.
+ */
+function advance(
+  cache: DevtoolsCacheLike,
+  context: BuildSnapshotContext,
+  work: SnapshotWork,
+  maxRows: number,
+  maxMs: number,
+): boolean {
+  const deadline =
+    maxMs === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : performance.now() + maxMs;
+  let processed = 0;
+  while (!work.done && work.index < work.rows.length && processed < maxRows) {
+    const row = work.rows[work.index];
+    if (row === undefined) break; // bounds-checked above; keeps noUncheckedIndexedAccess honest
+    work.index += 1;
+    processed += 1;
+
     const sensitive = isRedactedKey(row.key, context.redactKeys);
     let value;
     if (sensitive) {
@@ -117,22 +167,33 @@ export function buildSnapshot(
       } catch {
         raw = undefined;
       }
-      value = summarize(raw, { valueMode: mode, redactKeys: context.redactKeys });
+      value = summarize(raw, { valueMode: work.mode, redactKeys: context.redactKeys });
     }
     const cost = summaryBytes(value);
-    if (bytes + cost > maxValueBytes) {
-      truncatedBytes = true;
+    if (work.bytes + cost > work.maxValueBytes) {
+      work.truncatedBytes = true;
+      work.done = true;
       break;
     }
-    bytes += cost;
-    entries.push({
+    work.bytes += cost;
+    work.entries.push({
       key: redactKey(row.key, context.redactKeys),
       ttlMs: row.ttlMs,
       tags: sensitive ? [] : row.tags,
       value,
     });
+    if (deadline !== Number.POSITIVE_INFINITY && performance.now() >= deadline) break;
   }
+  if (work.index >= work.rows.length) work.done = true;
+  return work.done;
+}
 
+/** Redacts the persistence stats and assembles the versioned envelope from the ledger. */
+function assemble(
+  cache: DevtoolsCacheLike,
+  context: BuildSnapshotContext,
+  work: SnapshotWork,
+): DevtoolsSnapshot {
   let persistence = null;
   try {
     persistence = cache.persistence?.stats() ?? null;
@@ -166,14 +227,73 @@ export function buildSnapshot(
       stats: cache.stats(),
       size: cache.size(),
       capacity: cache.capacity(),
-      totalEntries,
-      entries,
+      totalEntries: work.totalEntries,
+      entries: work.entries,
       truncated: {
-        entries: totalEntries !== undefined && totalEntries > entries.length,
-        bytes: truncatedBytes,
+        entries: work.totalEntries !== undefined && work.totalEntries > work.entries.length,
+        bytes: work.truncatedBytes,
       },
       persistence,
     },
     context.tabId,
   );
+}
+
+/**
+ * Builds a versioned snapshot message. Uses the cache's bounded `query()` when available
+ * (the 0.5.0 query track), so the devtools panel never builds a 100k-row array; caches
+ * without indexes use a bounded full scan instead.
+ */
+export function buildSnapshot(
+  cache: DevtoolsCacheLike,
+  context: BuildSnapshotContext,
+  options: SnapshotOptions = {},
+): DevtoolsSnapshot {
+  const work = prepareWork(cache, context, options);
+  advance(cache, context, work, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+  return assemble(cache, context, work);
+}
+
+/**
+ * The default slice scheduler: `requestIdleCallback` where the browser has it, else a
+ * `setTimeout(0)` turn (workers, jsdom, Node). The `timeout` keeps a saturated main
+ * thread from starving the build entirely.
+ */
+export function defaultIdleScheduler(task: () => void): void {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(() => task(), { timeout: 200 });
+  } else {
+    setTimeout(task, 0);
+  }
+}
+
+/**
+ * The idle-sliced twin of {@link buildSnapshot}: the same envelope, produced in bounded
+ * slices so inspecting a large cache never blocks input. The first slice runs
+ * synchronously — a small cache finishes without ever waiting for idle time — and the
+ * rest go through `control.scheduler`. Resolves `null` when `control.aborted()` reports
+ * true between slices, so a caller whose state moved on discards the build instead of
+ * rendering superseded work.
+ */
+export async function buildSnapshotAsync(
+  cache: DevtoolsCacheLike,
+  context: BuildSnapshotContext,
+  options: SnapshotOptions = {},
+  control: IdleSnapshotControl = {},
+): Promise<DevtoolsSnapshot | null> {
+  const work = prepareWork(cache, context, options);
+  const scheduler = control.scheduler ?? defaultIdleScheduler;
+  const aborted = control.aborted ?? ((): boolean => false);
+  const sliceRows = Math.max(1, Math.floor(control.sliceRows ?? IDLE_SLICE_ROWS));
+  const sliceMs = Math.max(0.1, control.sliceMs ?? IDLE_SLICE_MS);
+
+  if (aborted()) return null;
+  advance(cache, context, work, sliceRows, sliceMs); // the synchronous first slice
+  while (!work.done) {
+    if (aborted()) return null;
+    await new Promise<void>((resolve) => scheduler(resolve));
+    if (aborted()) return null;
+    advance(cache, context, work, sliceRows, sliceMs);
+  }
+  return assemble(cache, context, work);
 }
