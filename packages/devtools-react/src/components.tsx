@@ -213,15 +213,24 @@ export function Overview({
   );
 }
 
-/** A filterable, oldest-first view of the handle's ring buffer. */
+/** The default render cap — the same 200 the feed has always shown when no option is given. */
+const DEFAULT_FEED_EVENTS = 200;
+
+/**
+ * A filterable, oldest-first view of the handle's ring buffer. `maxEvents` is the same
+ * option that bounds the ring buffer itself, so one number decides both how many events
+ * are kept and how many are rendered.
+ */
 export function Feed({
   events,
   filter,
   onFilter,
+  maxEvents = DEFAULT_FEED_EVENTS,
 }: {
   events: readonly DevtoolsEvent[];
   filter: string;
   onFilter: (filter: string) => void;
+  maxEvents?: number;
 }): ReactNode {
   const types = [...new Set(events.map((event) => event.type))].sort();
   const shown = filter === 'all' ? events : events.filter((event) => event.type === filter);
@@ -244,7 +253,7 @@ export function Feed({
         <p className="blaze-devtools__empty">No events recorded yet.</p>
       ) : (
         <ol className="blaze-devtools__feed" aria-label="cache events">
-          {shown.slice(-200).map((event, index) => (
+          {shown.slice(-maxEvents).map((event, index) => (
             <li key={`${event.ts}-${event.type}-${index}`}>
               <time dateTime={new Date(event.ts).toISOString()}>
                 {new Date(event.ts).toLocaleTimeString()}
