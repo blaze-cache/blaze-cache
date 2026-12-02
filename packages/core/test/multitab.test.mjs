@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { createCache } from '@blaze-cache/core';
+import { createCache, HlcOrder, compareVersions } from '@blaze-cache/core';
 
 const wasmBytes = await readFile(new URL('../pkg/blaze_cache_wasm_bg.wasm', import.meta.url));
 let channelSeq = 0;
@@ -227,5 +227,56 @@ describe('multi-tab synchronization', () => {
     );
     await plain.dispose();
     await b.dispose();
+  });
+});
+
+describe('HlcOrder — the ordering surface cross-tab peers share', () => {
+  const version = (p, l, c, s) => ({ p, l, c, s });
+
+  it('never sees a stamp newer than its own tick as stale', () => {
+    const order = new HlcOrder();
+    const mine = order.tick('tab-a', 1);
+    assert.equal(order.stale(mine), true, 'the high-water mark itself is not newer than itself');
+    assert.equal(
+      order.stale(version(mine.p, mine.l, 'tab-b', 1)),
+      false,
+      'same instant, higher client id wins the tie',
+    );
+    assert.equal(
+      order.stale(version(mine.p - 1, 9, 'tab-b', 1)),
+      true,
+      'older physical time is stale',
+    );
+    assert.equal(order.stale(version(mine.p + 1, 0, 'tab-b', 1)), false, 'newer time survives');
+  });
+
+  it('advances past observed stamps and drops anything at or behind them', () => {
+    const order = new HlcOrder();
+    const remote = version(1_000, 4, 'tab-b', 7);
+    order.observe(remote);
+    assert.equal(order.stale(remote), true, 'a replayed stamp is stale');
+    assert.equal(
+      order.stale(version(1_000, 3, 'tab-b', 7)),
+      true,
+      'older logical counter is stale',
+    );
+    assert.equal(order.stale(version(1_001, 0, 'tab-a', 1)), false, 'newer physical time survives');
+
+    // A tick issued after the observation is newer than the observation.
+    const mine = order.tick('tab-a', 1);
+    assert.equal(compareVersions(mine, remote) > 0, true);
+    assert.equal(order.stale(remote), true, 'the local tick advanced the clock past it');
+  });
+
+  it('orders by client id when two tabs stamp the same millisecond', () => {
+    const order = new HlcOrder();
+    order.observe(version(500, 2, 'tab-a', 1));
+    // Same p/l, other client: the total order falls back to the client id.
+    assert.equal(
+      order.stale(version(500, 2, 'tab-b', 1)),
+      false,
+      'different client, tie broken by id',
+    );
+    assert.equal(order.stale(version(500, 2, 'tab-a', 1)), true, 'same sender replayed');
   });
 });
