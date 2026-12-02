@@ -536,12 +536,18 @@ export class DevtoolsStore {
     const network = new CrossTabNetwork(spec, {
       onTabs: (tabs, hidden) => {
         if (this.#isDisposed) return;
-        if (this.#targetTab !== null && !tabs.some((tab) => tab.tabId === this.#targetTab)) {
-          // The tab we were inspecting left: fall back to this tab's own caches.
-          this.#targetTab = null;
-          this.#remoteFor = null;
-          this.#emit({ tabs, hiddenTabs: hidden, targetTab: null });
-          if (this.#entries.size > 0) void this.refresh();
+        if (this.#targetTab !== null) {
+          const tab = tabs.find((candidate) => candidate.tabId === this.#targetTab);
+          if (tab === undefined) {
+            // The tab we were inspecting left: fall back to this tab's own caches.
+            this.#targetTab = null;
+            this.#remoteFor = null;
+            this.#emit({ tabs, hiddenTabs: hidden, targetTab: null });
+            if (this.#entries.size > 0) void this.refresh();
+            return;
+          }
+          // The viewed tab's tab-state just arrived: refresh the remote view, not just the list.
+          this.#emit({ tabs, hiddenTabs: hidden, ...this.#remoteView(tab) });
           return;
         }
         this.#emit({ tabs, hiddenTabs: hidden, targetTab: this.#targetTab });
