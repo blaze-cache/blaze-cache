@@ -5,9 +5,11 @@ import { describe, it } from 'node:test';
 import {
   DEVTOOLS_PROTOCOL,
   EventFeed,
+  PostMessageTransport,
   attach,
   buildSnapshot,
   createEnvelope,
+  createInPageTransport,
   detach,
   dispose,
   isBlazeRecord,
@@ -87,6 +89,94 @@ describe('protocol', () => {
     assert.equal(isSupportedEnvelope({ ...envelope, protocol: 999 }), false);
     assert.equal(isSupportedEnvelope({ ...envelope, kind: 'future-kind' }), false);
     assert.equal(isDevtoolsEnvelope(null), false);
+  });
+});
+
+describe('transport', () => {
+  const futureEnvelope = {
+    ...createEnvelope('client-1', 'cache-1', 'event', { type: 'set' }, 'tab-1', 42),
+    protocol: 2,
+  };
+
+  it('in-page transport delivers supported envelopes and ignores unknown versions', () => {
+    const transport = createInPageTransport();
+    const seen = [];
+    const off = transport.on((envelope) => seen.push(envelope));
+
+    const envelope = createEnvelope('client-1', 'cache-1', 'event', { type: 'set' }, 'tab-1', 42);
+    transport.post(envelope);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0], envelope);
+
+    // A future protocol degrades to silence — never a throw, never a delivery.
+    transport.post(futureEnvelope);
+    transport.post({ ...envelope, kind: 'future-kind' });
+    transport.post(null);
+    assert.equal(seen.length, 1);
+
+    off();
+    transport.post(envelope);
+    assert.equal(seen.length, 1);
+
+    transport.close();
+    const late = transport.on(() => assert.fail('handler after close'));
+    late();
+    transport.post(envelope);
+    assert.equal(seen.length, 1);
+  });
+
+  it('in-page transport isolates a throwing handler from the others', () => {
+    const transport = createInPageTransport();
+    let delivered = 0;
+    transport.on(() => {
+      throw new Error('bad consumer');
+    });
+    transport.on(() => {
+      delivered += 1;
+    });
+    const envelope = createEnvelope('client-1', 'cache-1', 'event', { type: 'set' }, 'tab-1', 42);
+    transport.post(envelope);
+    assert.equal(delivered, 1);
+    transport.close();
+  });
+
+  it('postMessage transport filters both directions and closes cleanly', () => {
+    const posted = [];
+    let inbound;
+    const transport = new PostMessageTransport({
+      post: (message) => posted.push(message),
+      subscribe: (handler) => {
+        inbound = handler;
+        return () => {
+          inbound = undefined;
+        };
+      },
+    });
+    const seen = [];
+    transport.on((envelope) => seen.push(envelope));
+
+    const envelope = createEnvelope('client-1', 'cache-1', 'event', { type: 'set' }, 'tab-1', 42);
+
+    // Outbound: an envelope this build cannot interpret never reaches the wire.
+    transport.post(futureEnvelope);
+    assert.equal(posted.length, 0);
+    transport.post(envelope);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0], envelope);
+
+    // Inbound: a newer peer's protocol: 2 never reaches a handler.
+    inbound?.(futureEnvelope);
+    inbound?.(envelope);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0], envelope);
+
+    transport.close();
+    assert.equal(inbound, undefined, 'close detaches the subscriber');
+    transport.post(envelope);
+    assert.equal(posted.length, 1);
+    transport.close(); // idempotent
+    const late = transport.on(() => assert.fail('handler after close'));
+    late();
   });
 });
 
