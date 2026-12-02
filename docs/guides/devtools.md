@@ -1,15 +1,15 @@
-# Devtools guide (0.5.0-beta.2)
+# Devtools guide (0.5.0-beta.3)
 
-**Status:** `0.5.0-beta.2` — headless observation (`@blaze-cache/devtools`), the React panel
-and hook (`@blaze-cache/devtools-react`), and disk-side metadata paging.
+**Status:** `0.5.0-beta.3` — headless observation (`@blaze-cache/devtools`), the React panel
+and hook (`@blaze-cache/devtools-react`), disk-side metadata paging, cross-tab aggregation,
+and the performance/privacy hardening pass. The devtools API surface is **frozen** after this
+stage; later changes are fixes only.
 
 This guide covers the in-app UI and its headless hook. The wire-level protocol, redaction
 rules and zero-cost guarantees are documented in the
-[`@blaze-cache/devtools` package README](../../packages/devtools/README.md); the release
-plan is in [`0.5.0-roadmap.md`](../plan/0.5.0-roadmap.md).
-
-> Screenshots are not included yet: the browser harness that captures them is part of the
-> next stage (0.5.0-beta.3). The layout below reflects the current panel exactly.
+[`@blaze-cache/devtools` package README](../../packages/devtools/README.md); the threat model
+is in [`devtools-threat-model.md`](../security/devtools-threat-model.md); the release plan is in
+[`0.5.0-roadmap.md`](../plan/0.5.0-roadmap.md).
 
 ## 1. Attach a cache
 
@@ -29,7 +29,7 @@ const handle = attach(cache, { label: 'HTTP cache' });
 
 With `indexes: false`, snapshots fall back to a bounded full scan. With a persistence
 adapter that implements `scan()`, the entry table reads metadata pages from IndexedDB
-instead (see [Paging](#5-paging-and-large-caches)).
+instead (see [Paging](#6-paging-and-large-caches)).
 
 ## 2. Add the panel
 
@@ -47,21 +47,12 @@ function App() {
 ```
 
 The panel is a fixed toggle button by default. `Ctrl/Cmd+Shift+K` opens and closes it;
-`defaultOpen` starts expanded, `position` moves it to the bottom-left, and `caches={[...]}`
-adds a selector for several instances. A production build renders nothing unless you pass
+`defaultOpen` starts expanded, `position` moves it to the bottom-left, `caches={[...]}`
+adds a selector for several instances, and `crossTab={{ namespace }}` enables cross-tab
+aggregation while the panel is open. A production build renders nothing unless you pass
 `enabled: true` explicitly.
 
-```
-┌──────────────────────────────────────────────┐
-│ Blaze Cache   HTTP cache        mod+shift+k │
-│ overview  entries  events  persistence      │
-├──────────────────────────────────────────────┤
-│ hits 42 │ misses 8 │ hit rate 84% │ 3 / 100  │
-│ evictions 2 │ expirations 1 │ pending 2      │
-│ [Refresh] [Prune] [Clear] [Reset stats]      │
-└──────────────────────────────────────────────┘
-                              [✕ blaze cache]
-```
+![Blaze Cache devtools overview](../assets/devtools-overview.png)
 
 ## 3. Tabs and actions
 
@@ -72,6 +63,10 @@ adds a selector for several instances. A production build renders nothing unless
 | Events      | oldest-first feed with tab/client attribution                           | Filter by event type                                                |
 | Persistence | enabled, pending, flushes, records written, errors, rotations           | Flush, Hydrate, Rotate generation                                   |
 
+![Blaze Cache devtools entries and inspector](../assets/devtools-entries.png)
+
+![Blaze Cache devtools events feed](../assets/devtools-events.png)
+
 `Clear`, `Prune` and `Rotate` ask for confirmation first. Every action calls the cache's
 own method (`cache.set`, `cache.invalidateTags`, `cache.persistence.rotate`, …), which means
 0.4.0's multi-tab sync broadcasts the change with this tab's `clientId` and peer tabs see
@@ -81,7 +76,30 @@ this tab.
 Persistence actions fail loudly with a visible message when the cache was created with
 `persistence: false` — no "flushed" success message for a memory-only cache.
 
-## 4. Headless hook
+## 4. Cross-tab aggregation
+
+Pass `crossTab` to aggregate other open tabs of the same origin while the panel is open.
+The channel is `blaze-cache:devtools:${namespace}` — separate from 0.4.0's sync channel, so
+devtools traffic can never be mistaken for a mutation.
+
+```tsx
+<DevtoolsPanel cache={cache} crossTab={{ namespace: 'my-app', maxTabs: 8 }} />
+```
+
+![Blaze Cache devtools cross-tab overview](../assets/devtools-crosstab.png)
+
+- **Lifecycle:** opening the panel announces `hello`; closing or `pagehide` sends `bye`.
+  Remote tabs show their bounded `tab-state` summary (metadata + summaries only — every
+  message is interpretable without a value).
+- **`maxTabs`** (default 8): tabs beyond the cap are counted as overflow, never queued.
+- **Targeted actions:** selecting a remote tab makes mutations address that tab
+  (`targetTab`); raw values never cross tabs, and reads come from the received summary.
+- **Staleness:** cross-tab actions carry HLC stamps; a receiver drops an action stamped
+  behind its clock.
+- **Cost:** the channel exists only while the panel is open and `crossTab` is set. With it
+  omitted, the panel stays single-tab and zero-cost by default.
+
+## 5. Headless hook
 
 Apps with their own UI can skip the panel entirely:
 
@@ -102,10 +120,11 @@ function Inspector({ cache }) {
 ```
 
 `useDevtools()` returns `{ caches, selected, snapshot, events, actions, rows, nextCursor,
-loading, error, attach, detach, select, refresh, loadMore }`. The `caches` prop is diffed by
-object identity, so an inline array literal is safe. `DevtoolsStore` is exported too for
-non-React consumers; its `getState`/`subscribe` identities are stable for
-`useSyncExternalStore`.
+loading, error, tabs, hiddenTabs, targetTab, attach, detach, select, selectTab, refresh,
+loadMore }`. Pass `crossTab: { namespace, maxTabs? }` to enable aggregation; omit it for the
+single-tab zero-cost default. The `caches` prop is diffed by object identity, so an inline
+array literal is safe. `DevtoolsStore` is exported too for non-React consumers; its
+`getState`/`subscribe` identities are stable for `useSyncExternalStore`.
 
 ### Production and privacy
 
@@ -118,7 +137,7 @@ non-React consumers; its `getState`/`subscribe` identities are stable for
   `actions.set()`.
 - The panel makes no network calls and does not persist snapshots.
 
-## 5. Paging and large caches
+## 6. Paging and large caches
 
 The entry table reads pages, not the whole cache:
 
@@ -134,7 +153,7 @@ When `scan()` is present, the snapshot is built with `noEntries: true`: stats an
 persistence counters still come from it, but neither `query()` nor `entries()` is asked for
 the cache contents. That is what keeps a 100k-row cache from becoming a 100k-row UI array.
 
-## 6. Running the examples
+## 7. Running the examples
 
 All seven Vite examples render the panel behind a dev-only flag:
 
@@ -146,6 +165,28 @@ VITE_DEVTOOLS=true pnpm dev:axios     # any other example, opted in via the flag
 The gate is `import.meta.env.DEV && (VITE_DEVTOOLS === 'true' || MODE === 'devtools')`. A
 production build can never enable it via that expression, and the package's own `PROD` gate
 is a second independent guard.
+
+## 8. Performance
+
+Measured on a 2026-05-13 M4 Max / Node v24, 100k entries, default budget (see
+[`RESULTS.md`](../benchmarks/RESULTS.md)):
+
+- **Detached** (no devtools attached): at baseline — the zero-cost guarantee holds.
+- **Attached, panel open** (`--devtools`): ~1.9 µs per cache event, dominated by React
+  rendering. Reads emit `hit`/`miss` too, so read-heavy workloads pay that cost on reads;
+  event-free operations (`flush`, hydration) stay at noise. The measurement is opt-in
+  (`pnpm --filter blaze-cache-browser-bench bench -- --devtools`) and never a default CI gate.
+- **Mitigations in place:** cadence coalescing (250 ms), feed/ring cap (500), virtualized
+  rows, idle-sliced snapshot summarization (`snapshotAsync` / `buildSnapshotAsync`).
+
+## 9. Frozen API surface
+
+As of 0.5.0-beta.3 the devtools surface is frozen; later 0.5.x changes are fixes only. The
+frozen surface is: `@blaze-cache/devtools` `attach/detach/dispose/list/onEvent`,
+`DevtoolsHandle.snapshot/snapshotAsync/events/actions`, `buildSnapshot/buildSnapshotAsync`,
+`EventFeed`, `CrossTabNetwork`, protocol/transport/summarizer helpers, and the
+`@blaze-cache/core/shared` re-exports; `@blaze-cache/devtools-react` `DevtoolsPanel`,
+`useDevtools`, `DevtoolsStore`, and the panel/hook options documented above.
 
 ## Troubleshooting
 

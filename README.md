@@ -764,7 +764,8 @@ channel is opened and the hot path is untouched.
 ## Devtools
 
 `@blaze-cache/devtools` attaches to a cache without changing application code. It is inert
-until you call `attach()`: import registers no listeners, snapshots or timers.
+until you call `attach()`: import registers no listeners, snapshots or timers. As of
+0.5.0-beta.3 the devtools surface is frozen (fixes only through 0.5.x).
 
 ```ts
 import { createCache } from '@blaze-cache/core';
@@ -774,6 +775,7 @@ const cache = await createCache({ indexes: true });
 const devtools = attach(cache, { label: 'HTTP cache' });
 
 devtools.snapshot(); // versioned stats + bounded, summarized entries
+await devtools.snapshotAsync(); // idle-sliced build; returns null if aborted
 devtools.events(); // recent events (ring buffer, default 500)
 const off = onEvent((event) => console.log(event.type, event.key));
 
@@ -801,25 +803,33 @@ import { DevtoolsPanel } from '@blaze-cache/devtools-react';
 
 // Dev-only by default: renders nothing in an import.meta.env.PROD build.
 <DevtoolsPanel cache={cache} defaultOpen={false} />;
+
+// Cross-tab aggregation (open only while the panel is open):
+<DevtoolsPanel cache={cache} crossTab={{ namespace: 'my-app', maxTabs: 8 }} />;
 ```
 
 The panel has an overview (hits/misses/hit rate, size/capacity, evictions/expirations,
 pending flushes/errors), a paged entry table with a value inspector, a filterable live
 event feed and a persistence tab. `Ctrl/Cmd+Shift+K` toggles it; `Clear`, `Prune` and
-`Rotate` confirm first. An adapter implementing `CachePersistence.scan()` lets the entry
-table page metadata straight from IndexedDB without cloning stored values — see the
+`Rotate` confirm first. With `crossTab`, it also shows remote tabs, bounded `tab-state`
+summaries and can target mutations at a selected tab (`maxTabs` default 8, overflow counted
+not queued). An adapter implementing `CachePersistence.scan()` lets the entry table page
+metadata straight from IndexedDB without cloning stored values — see the
 [Devtools guide](docs/guides/devtools.md) and the
 [package README](packages/devtools-react/README.md). All seven examples wire the panel
 behind `VITE_DEVTOOLS=true` / `--mode devtools`; `pnpm dev:devtools` opens the core one.
+
+Detached devtools cost is at baseline; an attached open panel costs ~1.9 µs per cache event
+(reads emit `hit`/`miss` too), measured opt-in — see
+[`docs/benchmarks/RESULTS.md`](docs/benchmarks/RESULTS.md).
 
 ### Headless hook
 
 ```tsx
 import { useDevtools } from '@blaze-cache/devtools-react';
 
-const { caches, selected, snapshot, events, actions, rows, loadMore } = useDevtools({
-  caches: [cache],
-});
+const { caches, selected, snapshot, events, actions, rows, tabs, targetTab, loadMore } =
+  useDevtools({ caches: [cache], crossTab: { namespace: 'my-app' } });
 ```
 
 The hook is a thin `useSyncExternalStore` binding over `DevtoolsStore`; both are exported,

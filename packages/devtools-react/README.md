@@ -76,18 +76,30 @@ function MyPanel({ cache }) {
 }
 ```
 
-| Field                                      | Meaning                                                                       |
-| ------------------------------------------ | ----------------------------------------------------------------------------- |
-| `caches`, `selected`                       | Attached instances and the one the rest of the state refers to.               |
-| `snapshot`                                 | Versioned, bounded, redacted snapshot (`stats`, `entries`, `persistence`, …). |
-| `events`                                   | Oldest-first ring buffer of cache events with tab/client attribution.         |
-| `rows`, `nextCursor`, `loadMore()`         | One metadata page at a time for an entry table.                               |
-| `actions`                                  | The 12 mutations bound to the selected cache, or `null` when unavailable.     |
-| `attach` / `detach` / `select` / `refresh` | Imperative controls (attach is idempotent per cache).                         |
+| Field                                                    | Meaning                                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `caches`, `selected`                                     | Attached instances and the one the rest of the state refers to.               |
+| `snapshot`                                               | Versioned, bounded, redacted snapshot (`stats`, `entries`, `persistence`, …). |
+| `events`                                                 | Oldest-first ring buffer of cache events with tab/client attribution.         |
+| `rows`, `nextCursor`, `loadMore()`                       | One metadata page at a time for an entry table.                               |
+| `actions`                                                | The 12 mutations bound to the selected cache, or `null` when unavailable.     |
+| `tabs`, `hiddenTabs`, `targetTab`                        | Cross-tab aggregation state (`crossTab` option); empty/zero/null when off.    |
+| `attach` / `detach` / `select` / `selectTab` / `refresh` | Imperative controls (attach is idempotent per cache).                         |
 
 The hook's `caches` prop is diffed by **object identity**, so an inline array literal does
 not cause re-attach churn. `DevtoolsStore` is exported for non-React consumers and for
 tests; `useDevtools()` is a thin `useSyncExternalStore` binding over it.
+
+## Cross-tab aggregation
+
+```tsx
+<DevtoolsPanel cache={cache} crossTab={{ namespace: 'my-app', maxTabs: 8 }} />
+```
+
+While open, the panel joins `blaze-cache:devtools:${namespace}` (separate from 0.4.0 cache
+sync). It announces `hello`/`bye`, publishes bounded `tab-state` summaries, and can target
+mutations at a selected remote tab. Tabs beyond `maxTabs` (default 8) are counted as
+overflow, never queued. Omit `crossTab` to keep the single-tab zero-cost default.
 
 ## Actions and safety
 
