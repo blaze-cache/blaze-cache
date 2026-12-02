@@ -36,6 +36,7 @@ Options
   --filter=TEXT     only scenarios whose id contains TEXT
   --idb             run the real-IndexedDB flush/hydration scenario instead
   --idb-records=N   records for --idb                         (default 1000)
+  --devtools        mount the open devtools panel on the blaze caches under test
   --quick           fast smoke run
   --out=FILE        also write the JSON result to FILE
   --json            print results as JSON instead of a table
@@ -45,7 +46,7 @@ Requires the built wasm + core (pnpm build:wasm && pnpm --filter @blaze-cache/co
 a locally installed Google Chrome (or BLAZE_CHROME_PATH pointing at another Chromium binary).
 `;
 
-const FLAGS = new Set(['help', 'matrix', 'quick', 'json', 'idb']);
+const FLAGS = new Set(['help', 'matrix', 'quick', 'json', 'idb', 'devtools']);
 const OPTIONS = new Set([
   'capacity',
   'samples',
@@ -139,7 +140,8 @@ function render(result) {
   const lines = [
     'blaze-cache browser benchmark',
     `  ${environment.runtime} ${environment.version} · ${environment.platform}`,
-    `  browser ${environment.browser ?? 'unknown'} · ` +
+    `  ${config.devtools === true ? 'panel attached (devtools open)' : 'panel detached'} · ` +
+      `browser ${environment.browser ?? 'unknown'} · ` +
       `capacity ${config.capacity.toLocaleString('en-US')} · ` +
       `payload ${config.matrix ? 'matrix (5 sizes)' : `${config.payload}/${config.payloadKind}`} · ` +
       `${config.samples} samples × ~${config.targetMs}ms per adapter`,
@@ -187,6 +189,20 @@ async function main() {
   if (!existsSync(resolve(REPO, 'packages/core/dist/index.js'))) {
     throw new Error('core dist missing — run `pnpm --filter @blaze-cache/core build` first');
   }
+  if (flags.has('devtools')) {
+    if (flags.has('idb')) {
+      throw new Error(
+        '--devtools measures the table suite; the --idb scenario creates its caches outside the registry hook',
+      );
+    }
+    for (const pkg of ['devtools', 'devtools-react']) {
+      if (!existsSync(resolve(REPO, `packages/${pkg}/dist/index.js`))) {
+        throw new Error(
+          `packages/${pkg}/dist missing — run \`pnpm --filter @blaze-cache/${pkg} build\` first`,
+        );
+      }
+    }
+  }
 
   const quick = flags.has('quick');
   const options = {
@@ -212,6 +228,15 @@ async function main() {
     page.on('pageerror', (error) => process.stderr.write(`  page error: ${error.message}\n`));
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
     await page.waitForFunction(() => window.__BLAZE_BENCH_READY__ === true, { timeout: 30_000 });
+
+    if (flags.has('devtools')) {
+      // Mount before any cache exists: the panel swaps its observation to each blaze cache
+      // as the registry hands it over, so every measured row is an attached row.
+      await page.evaluate(async () => {
+        const { mountDevtools } = await import('/src/devtools.js');
+        mountDevtools();
+      });
+    }
 
     if (flags.has('idb')) {
       result = await page.evaluate(
@@ -252,6 +277,9 @@ async function main() {
     await browser.close();
     await server.close();
   }
+
+  // Label the run so an attached and a detached JSON are self-describing when compared.
+  if (result.config !== undefined) result.config.devtools = flags.has('devtools');
 
   if (values.out) {
     const file = resolve(REPO, values.out);

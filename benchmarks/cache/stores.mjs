@@ -237,7 +237,7 @@ export class BlazeJsAdapter {
       capacity,
       storage: 'js',
     });
-    return new BlazeJsAdapter(cache);
+    return new BlazeJsAdapter(observe(cache));
   }
 
   get(key) {
@@ -283,7 +283,7 @@ export class BlazeBytesAdapter {
       persistence: false,
       capacity,
     });
-    return new BlazeBytesAdapter(cache);
+    return new BlazeBytesAdapter(observe(cache));
   }
 
   get(key) {
@@ -330,7 +330,7 @@ export class BlazeAdapter {
       persistence: false,
       capacity,
     });
-    return new BlazeAdapter(cache);
+    return new BlazeAdapter(observe(cache));
   }
 
   get(key) {
@@ -661,7 +661,7 @@ export class BlazePersistAdapter {
         maxEntries: capacity,
       },
     });
-    return new BlazePersistAdapter(cache, store);
+    return new BlazePersistAdapter(observe(cache), store);
   }
 
   get(key) {
@@ -707,6 +707,29 @@ export class BlazePersistAdapter {
   hydrate() {
     return this.#cache.persistence.hydrate();
   }
+}
+
+// ----------------------------------------------------------- observation hook
+
+/**
+ * Optional hook fired whenever a *blaze* cache is created. The rival stores have no event
+ * bus, so there is nothing an observer could attach to and only the blaze factories call
+ * it. The browser benchmark mounts the real devtools panel through this (`--devtools`);
+ * Node never sets it, so a detached run pays exactly one null branch per creation.
+ *
+ * @type {((cache: object) => void) | null}
+ */
+let cacheHook = null;
+
+/** Installs the per-blaze-cache hook; pass `null` to remove it (the detached default). */
+export function setCacheHook(hook) {
+  cacheHook = hook;
+}
+
+/** Hands the freshly created cache to the hook, if any, and returns it unchanged. */
+function observe(cache) {
+  cacheHook?.(cache);
+  return cache;
 }
 
 // --------------------------------------------------------------- registry

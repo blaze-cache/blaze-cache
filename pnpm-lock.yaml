@@ -45,12 +45,24 @@ importers:
       '@blaze-cache/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@blaze-cache/devtools':
+        specifier: workspace:*
+        version: link:../../packages/devtools
+      '@blaze-cache/devtools-react':
+        specifier: workspace:*
+        version: link:../../packages/devtools-react
       lru-cache:
         specifier: ^11.5.3
         version: 11.5.3
       quick-lru:
         specifier: ^8.0.0
         version: 8.0.0
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.3.1(react@19.3.1)
     devDependencies:
       playwright-core:
         specifier: ^1.65.1

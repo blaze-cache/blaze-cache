@@ -17,6 +17,7 @@ import { ADAPTERS, adapterLabel, createAdapter } from '../adapters.mjs';
 import { median, measure, spreadPercent } from '../harness.mjs';
 import { runBenchmark, validateScenario } from '../runner.mjs';
 import { buildScenarios } from '../scenarios.mjs';
+import { setCacheHook } from '../stores.mjs';
 
 /** Small enough to finish in well under a second, large enough to evict nothing. */
 const TINY = { capacity: 64, samples: 2, targetMs: 5, warmupBatches: 1 };
@@ -47,6 +48,29 @@ describe('adapters', () => {
         await adapter.dispose();
       }
     }
+  });
+
+  it('setCacheHook observes blaze caches only, and clears back to null', async () => {
+    const seen = [];
+    setCacheHook((cache) => seen.push(cache));
+    try {
+      const rival = await createAdapter('map', { capacity: 8 });
+      await rival.dispose();
+      assert.equal(seen.length, 0, 'a rival store has no event bus to hand over');
+
+      const blaze = await createAdapter('blaze', { capacity: 8 });
+      await blaze.dispose();
+      assert.equal(seen.length, 1, 'a blaze cache reaches the hook exactly once');
+      // attach() needs on() and stats(): the hook must never hand over something the
+      // devtools panel would reject at mount time.
+      assert.equal(typeof seen[0].on, 'function', 'the handed-over cache emits events');
+      assert.equal(typeof seen[0].stats, 'function', '…and satisfies attach()');
+    } finally {
+      setCacheHook(null);
+    }
+    const after = await createAdapter('blaze', { capacity: 8 });
+    await after.dispose();
+    assert.equal(seen.length, 1, 'a cleared hook observes nothing');
   });
 
   it('exposes invalidateTags wherever a scenario invalidates', async () => {

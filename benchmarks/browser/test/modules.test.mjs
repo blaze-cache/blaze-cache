@@ -15,6 +15,7 @@ const SHARED = [
   '../../cache/stores.mjs',
   '../../cache/adapters.browser.mjs',
   '../src/idb.js',
+  '../src/devtools.js',
 ];
 
 describe('browser benchmark shared modules', () => {

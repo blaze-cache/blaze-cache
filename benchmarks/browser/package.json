@@ -12,8 +12,12 @@
   },
   "dependencies": {
     "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/devtools": "workspace:*",
+    "@blaze-cache/devtools-react": "workspace:*",
     "lru-cache": "^11.5.3",
-    "quick-lru": "^8.0.0"
+    "quick-lru": "^8.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "playwright-core": "^1.65.1",
