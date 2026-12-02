@@ -1,14 +1,18 @@
 /**
  * Versioned wire protocol shared by every devtools transport (in-page today, a future
- * browser extension tomorrow). Unknown versions and unknown kinds are ignored, never
- * thrown — see {@link isSupportedEnvelope}.
+ * browser extension tomorrow, a dedicated cross-tab channel for aggregation). Unknown
+ * versions and unknown kinds are ignored, never thrown — see {@link isSupportedEnvelope}.
  */
+import type { MultiTabVersion } from '@blaze-cache/core';
 
 /** Bump only when the envelope shape changes incompatibly. */
 export const DEVTOOLS_PROTOCOL = 1 as const;
 
-/** The three message directions. A transport may carry all three. */
-export type DevtoolsKind = 'snapshot' | 'event' | 'action';
+/**
+ * The message directions. `snapshot`/`event`/`action` move between a panel and its page;
+ * `hello`/`bye`/`tab-state` are the cross-tab aggregation lifecycle (0.5.0-beta.3).
+ */
+export type DevtoolsKind = 'snapshot' | 'event' | 'action' | 'hello' | 'bye' | 'tab-state';
 
 let idCounter = 0;
 
@@ -38,6 +42,13 @@ export interface DevtoolsEnvelope<P = unknown> {
   ts: number;
   kind: DevtoolsKind;
   payload: P;
+  /** Cross-tab only: the tab this message addresses. Absent = broadcast / in-page. */
+  targetTab?: string;
+  /**
+   * Cross-tab only: the sender's HLC stamp. A receiving tab whose clock has advanced
+   * past it drops the action as stale (see `HlcOrder` in `@blaze-cache/core`).
+   */
+  stamp?: MultiTabVersion;
 }
 
 /** Creates an envelope, stamping the current time and this tab's id. */
@@ -76,7 +87,12 @@ export function isSupportedEnvelope(value: unknown): value is DevtoolsEnvelope {
   if (!isDevtoolsEnvelope(value)) return false;
   return (
     value.protocol === DEVTOOLS_PROTOCOL &&
-    (value.kind === 'snapshot' || value.kind === 'event' || value.kind === 'action')
+    (value.kind === 'snapshot' ||
+      value.kind === 'event' ||
+      value.kind === 'action' ||
+      value.kind === 'hello' ||
+      value.kind === 'bye' ||
+      value.kind === 'tab-state')
   );
 }
 
