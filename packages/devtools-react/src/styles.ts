@@ -107,4 +107,7 @@ export const DEVTOOLS_CSS = `
 .blaze-devtools__inspector pre { margin: 6px 0 0; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .blaze-devtools__error { color: var(--bd-danger); margin-top: 8px; }
 .blaze-devtools__empty { color: var(--bd-muted); padding: 12px 0; }
+.blaze-devtools__tablist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.blaze-devtools__tablist li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.blaze-devtools__tablist button[aria-pressed="true"] { outline: 1px solid var(--bd-accent); }
 `;

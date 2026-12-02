@@ -19,6 +19,8 @@ export interface UseDevtoolsResult extends DevtoolsStoreState {
   attach(cache: DevtoolsCacheLike, options?: { label?: string }): string;
   detach(target: string | DevtoolsCacheLike | DevtoolsHandle): number;
   select(cacheId: string): void;
+  /** Inspects a remote tab (`null` returns to this tab); no-op when aggregation is off. */
+  selectTab(tabId: string | null): void;
   refresh(): void;
   /** Applies a mutation, flushes pending writes, then refreshes — use for panel actions. */
   commit(action: () => void | Promise<void> | undefined): void;
@@ -26,18 +28,33 @@ export interface UseDevtoolsResult extends DevtoolsStoreState {
 }
 
 export function useDevtools(options: UseDevtoolsOptions = {}): UseDevtoolsResult {
-  const { caches: propCaches, enabled, label, maxEvents, maxEntries, refreshMs } = options;
+  const {
+    caches: propCaches,
+    enabled,
+    label,
+    maxEvents,
+    maxEntries,
+    refreshMs,
+    crossTab,
+  } = options;
   const storeRef = useRef<DevtoolsStore | null>(null);
   if (storeRef.current === null || storeRef.current.disposed) {
-    storeRef.current = new DevtoolsStore({ enabled, label, maxEvents, maxEntries, refreshMs });
+    storeRef.current = new DevtoolsStore({
+      enabled,
+      label,
+      maxEvents,
+      maxEntries,
+      refreshMs,
+      crossTab,
+    });
   }
   const store = storeRef.current;
   // Three stable functions — the store owns the state, React only observes it.
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
 
   useEffect(() => {
-    store.configure({ enabled, label, maxEvents, maxEntries, refreshMs });
-  }, [store, enabled, label, maxEvents, maxEntries, refreshMs]);
+    store.configure({ enabled, label, maxEvents, maxEntries, refreshMs, crossTab });
+  }, [store, enabled, label, maxEvents, maxEntries, refreshMs, crossTab]);
 
   useEffect(() => {
     if (propCaches === undefined) return;
@@ -61,6 +78,7 @@ export function useDevtools(options: UseDevtoolsOptions = {}): UseDevtoolsResult
       attach: (cache, opts) => store.attach(cache, opts),
       detach: (target) => store.detach(target),
       select: (cacheId) => store.select(cacheId),
+      selectTab: (tabId) => store.selectTab(tabId),
       refresh: () => {
         void store.refresh();
       },

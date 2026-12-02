@@ -7,16 +7,21 @@
  * why the browser-style interaction suite can wait until Stage 3 instead of being faked
  * with a DOM shim today.
  */
-import { attach as attachToCache } from '@blaze-cache/devtools';
+import { CrossTabNetwork, attach as attachToCache } from '@blaze-cache/devtools';
 import type {
+  CrossTabCacheRef,
+  CrossTabChannel,
+  DevtoolsActionPayload,
   DevtoolsActions,
   DevtoolsCacheLike,
+  DevtoolsEnvelope,
   DevtoolsEvent,
   DevtoolsHandle,
   DevtoolsPersistenceLike,
   DevtoolsScanPage,
   DevtoolsScanRow,
   DevtoolsSnapshot,
+  RemoteTab,
 } from '@blaze-cache/devtools';
 
 import { isDevtoolsEnabled } from './enabled.js';
@@ -28,6 +33,17 @@ export interface DevtoolsCacheInfo {
   size: number;
   capacity: number;
   selected: boolean;
+}
+
+/** Cross-tab aggregation: one `blaze-cache:devtools:${namespace}` channel per namespace. */
+export interface CrossTabStoreOptions {
+  namespace: string;
+  /** Remote tabs tracked at once. Default 8; a `hello` beyond it is never queued. */
+  maxTabs?: number;
+  /** Injected channel (tests / future medium). Default: a real `BroadcastChannel`. */
+  channel?: CrossTabChannel;
+  /** Overrides this tab's id (tests). Default: the shared per-tab `TAB_ID`. */
+  tabId?: string;
 }
 
 /** The complete render state. Every change produces a fresh object for `useSyncExternalStore`. */
@@ -42,6 +58,12 @@ export interface DevtoolsStoreState {
   nextCursor: string | null;
   loading: boolean;
   error: string | null;
+  /** Remote tabs known on the cross-tab channel; empty when aggregation is off. */
+  tabs: readonly RemoteTab[];
+  /** `hello`s ignored because `maxTabs` was reached — rendered as an "N more tabs" note. */
+  hiddenTabs: number;
+  /** The remote tab being inspected, or `null` for this tab's own caches. */
+  targetTab: string | null;
 }
 
 export interface DevtoolsStoreOptions {
@@ -50,6 +72,7 @@ export interface DevtoolsStoreOptions {
   maxEvents?: number;
   maxEntries?: number;
   refreshMs?: number;
+  crossTab?: CrossTabStoreOptions;
 }
 
 interface Attached {
@@ -72,6 +95,9 @@ const EMPTY_STATE: DevtoolsStoreState = {
   nextCursor: null,
   loading: false,
   error: null,
+  tabs: [],
+  hiddenTabs: 0,
+  targetTab: null,
 };
 
 function describe(error: unknown): string {
@@ -97,6 +123,38 @@ function metric(read: () => number): number {
   }
 }
 
+/**
+ * Metadata rows derived from a snapshot page — the no-`scan()` fallback, reused for a
+ * remote tab's `tab-state`, which carries a snapshot and never a scan cursor.
+ */
+function rowsFromSnapshot(snapshot: DevtoolsSnapshot | null): DevtoolsScanRow[] {
+  if (snapshot === null) return [];
+  const now = Date.now();
+  return snapshot.payload.entries.map((row) => ({
+    key: row.key,
+    tags: row.tags,
+    ttlMs: row.ttlMs,
+    expiresAt: row.ttlMs === null ? null : now + row.ttlMs,
+    storedAt: 0,
+    size: estimateBytes(row.value),
+  }));
+}
+
+/** The methods a cross-tab action may run on the receiving store. Reads are excluded:
+ * a raw value never crosses tabs, and a summary is served from the received snapshot. */
+const REMOTE_METHODS: readonly string[] = [
+  'set',
+  'delete',
+  'clear',
+  'invalidateTags',
+  'prune',
+  'touch',
+  'resetStats',
+  'flush',
+  'hydrate',
+  'rotate',
+];
+
 export class DevtoolsStore {
   #options: DevtoolsStoreOptions;
   readonly #entries = new Map<string, Attached>();
@@ -107,9 +165,19 @@ export class DevtoolsStore {
   /** Invalidates in-flight page reads after a selection change or disposal. */
   #generation = 0;
   #isDisposed = false;
+  /** The cross-tab network; `null` while aggregation is off (the zero-cost default). */
+  #network: CrossTabNetwork | null = null;
+  #networkSpec: CrossTabStoreOptions | null = null;
+  /** The remote tab being inspected; `null` mirrors `state.targetTab`. */
+  #targetTab: string | null = null;
+  /** Stable identity for the remote action proxy, so `actions` does not churn per emit. */
+  #remoteFor: { tabId: string; actions: DevtoolsActions } | null = null;
 
   constructor(options: DevtoolsStoreOptions = {}) {
     this.#options = { ...options };
+    // Headless ergonomics: a store constructed with `crossTab` aggregates immediately;
+    // the hook's later `configure()` then finds it already matching and does nothing.
+    if (this.#canAttach()) this.#syncNetwork();
   }
 
   get disposed(): boolean {
@@ -134,6 +202,12 @@ export class DevtoolsStore {
   configure(next: DevtoolsStoreOptions): void {
     if (this.#isDisposed) return;
     this.#options = { ...this.#options, ...next };
+    if (this.#canAttach()) {
+      this.#syncNetwork();
+    } else {
+      // A disabled panel aggregates nothing: close the channel as well as the listeners.
+      this.#closeNetwork();
+    }
     if (!this.#canAttach() && this.#entries.size > 0) {
       this.#removeAll();
       this.#emit(EMPTY_STATE);
@@ -157,6 +231,7 @@ export class DevtoolsStore {
         });
       }
       this.#selectedId ??= handle.cacheId;
+      this.#announce();
       this.#emit(this.#information());
       void this.refresh();
       return handle.cacheId;
@@ -187,13 +262,19 @@ export class DevtoolsStore {
     if (this.#selectedId !== null && !this.#entries.has(this.#selectedId)) {
       this.#selectedId = this.#entries.keys().next().value ?? null;
     }
+    // Nothing local left to act through means nothing to address a remote action from.
+    if (this.#entries.size === 0 && this.#targetTab !== null) {
+      this.#targetTab = null;
+      this.#remoteFor = null;
+    }
+    const viewingRemote = this.#targetTab !== null;
     this.#generation += 1;
+    this.#announce();
     this.#emit({
       ...this.#information(),
-      rows: [],
-      nextCursor: null,
-      actions: null,
-      snapshot: null,
+      // A remote view survives local detach churn; only the local view resets here.
+      ...(viewingRemote ? {} : { rows: [], nextCursor: null, actions: null, snapshot: null }),
+      targetTab: this.#targetTab,
     });
     void this.refresh();
     return removed;
@@ -201,11 +282,51 @@ export class DevtoolsStore {
 
   /** Chooses which attached cache the snapshot, feed and actions refer to. */
   select(cacheId: string): void {
-    if (!this.#entries.has(cacheId) || this.#selectedId === cacheId) return;
+    if (!this.#entries.has(cacheId)) return;
+    const leavingRemote = this.#targetTab !== null;
+    if (this.#selectedId === cacheId && !leavingRemote) return;
     this.#selectedId = cacheId;
+    if (leavingRemote) {
+      this.#targetTab = null;
+      this.#remoteFor = null;
+    }
     this.#generation += 1;
-    this.#emit(this.#information());
+    this.#emit({ ...this.#information(), targetTab: this.#targetTab });
     void this.refresh();
+  }
+
+  /**
+   * Inspects a remote tab's latest `tab-state`; `null` returns to this tab's own caches.
+   * The snapshot, rows and action bundle switch together, so a mutation issued while a
+   * remote tab is selected is addressed to that tab instead of applied locally.
+   */
+  selectTab(tabId: string | null): void {
+    if (tabId !== null) {
+      const tab = this.#network?.tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab === undefined) return;
+      this.#targetTab = tabId;
+      this.#generation += 1;
+      this.#emit(this.#remoteView(tab));
+      return;
+    }
+    if (this.#targetTab === null) return;
+    this.#targetTab = null;
+    this.#remoteFor = null;
+    this.#generation += 1;
+    if (this.#entries.size > 0) {
+      this.#emit({ targetTab: null });
+      void this.refresh();
+    } else {
+      this.#emit({
+        snapshot: null,
+        rows: [],
+        nextCursor: null,
+        actions: null,
+        loading: false,
+        error: null,
+        targetTab: null,
+      });
+    }
   }
 
   /**
@@ -245,7 +366,15 @@ export class DevtoolsStore {
     }
     const entry = this.#current();
     if (!entry) {
-      this.#emit({ ...EMPTY_STATE, caches: this.#information().caches });
+      // Nothing local to show — and with nothing local, no remote tab can be addressed.
+      this.#targetTab = null;
+      this.#remoteFor = null;
+      this.#emit({
+        ...EMPTY_STATE,
+        caches: this.#information().caches,
+        tabs: this.#state.tabs,
+        hiddenTabs: this.#state.hiddenTabs,
+      });
       return;
     }
     let snapshot: DevtoolsSnapshot;
@@ -260,6 +389,15 @@ export class DevtoolsStore {
       this.#emit({ error: describe(error) });
       return;
     }
+    // Our own summary rides the refresh cadence. It is value-free by construction: the
+    // store never attaches with `valueMode: 'full'`, so entries are summaries only.
+    this.#postState(snapshot);
+    if (this.#targetTab !== null) {
+      // The panel inspects a remote tab: this rebuild only feeds the broadcast and must
+      // not clobber that view.
+      this.#emit({ ...this.#information(), error: null });
+      return;
+    }
     this.#emit({
       ...this.#information(),
       snapshot,
@@ -270,7 +408,7 @@ export class DevtoolsStore {
       loading: true,
     });
     try {
-      const page = await this.#readPage(entry, undefined);
+      const page = await this.#readPage(entry, undefined, snapshot);
       if (generation !== this.#generation || this.#isDisposed) return;
       this.#emit({ rows: page.rows, nextCursor: page.nextCursor, loading: false });
     } catch (error) {
@@ -315,6 +453,8 @@ export class DevtoolsStore {
       this.#timer = null;
     }
     this.#removeAll();
+    // After `#removeAll`, so the network's teardown never schedules a page read.
+    this.#closeNetwork();
     this.#emit({ ...EMPTY_STATE });
   }
 
@@ -328,6 +468,7 @@ export class DevtoolsStore {
       this.#timer = null;
     }
     this.#removeAll();
+    this.#closeNetwork();
     this.#listeners.clear();
   }
 
@@ -335,6 +476,212 @@ export class DevtoolsStore {
 
   #canAttach(): boolean {
     return !this.#isDisposed && isDevtoolsEnabled(this.#options.enabled);
+  }
+
+  // --------------------------------------------------------------- cross-tab
+
+  /** Opens, recreates or closes the cross-tab network to match the `crossTab` option. */
+  #syncNetwork(): void {
+    const spec = this.#options.crossTab;
+    if (spec === undefined) {
+      this.#closeNetwork();
+      return;
+    }
+    const current = this.#networkSpec;
+    const unchanged =
+      this.#network !== null &&
+      !this.#network.closed &&
+      current !== null &&
+      current.namespace === spec.namespace &&
+      current.maxTabs === spec.maxTabs &&
+      current.channel === spec.channel;
+    if (unchanged) return;
+    this.#closeNetwork();
+    this.#openNetwork(spec);
+  }
+
+  #openNetwork(spec: CrossTabStoreOptions): void {
+    const network = new CrossTabNetwork(spec, {
+      onTabs: (tabs, hidden) => {
+        if (this.#isDisposed) return;
+        if (this.#targetTab !== null && !tabs.some((tab) => tab.tabId === this.#targetTab)) {
+          // The tab we were inspecting left: fall back to this tab's own caches.
+          this.#targetTab = null;
+          this.#remoteFor = null;
+          this.#emit({ tabs, hiddenTabs: hidden, targetTab: null });
+          if (this.#entries.size > 0) void this.refresh();
+          return;
+        }
+        this.#emit({ tabs, hiddenTabs: hidden, targetTab: this.#targetTab });
+      },
+      onAction: (envelope) => {
+        void this.#runRemote(envelope);
+      },
+    });
+    this.#network = network;
+    this.#networkSpec = spec;
+    this.#announce();
+    this.#emit({
+      tabs: network.tabs,
+      hiddenTabs: network.hiddenTabs,
+      targetTab: this.#targetTab,
+    });
+  }
+
+  /** Says `bye` and stops aggregating. Idempotent; the store re-opens on the next mount. */
+  #closeNetwork(): void {
+    const network = this.#network;
+    if (network === null) return;
+    network.close();
+    this.#network = null;
+    this.#networkSpec = null;
+    this.#remoteFor = null;
+    const hadRemote =
+      this.#state.tabs.length > 0 || this.#state.hiddenTabs > 0 || this.#targetTab !== null;
+    this.#targetTab = null;
+    if (!hadRemote) return;
+    if (this.#entries.size > 0 && !this.#isDisposed) {
+      this.#emit({ tabs: [], hiddenTabs: 0, targetTab: null });
+      void this.refresh();
+    } else {
+      this.#emit({ ...EMPTY_STATE, tabs: [], hiddenTabs: 0 });
+    }
+  }
+
+  /** Re-announces the attached caches; an empty list reads as "this tab has nothing". */
+  #announce(): void {
+    if (this.#network === null) return;
+    const caches: CrossTabCacheRef[] = [...this.#entries.values()].map(({ handle }) =>
+      handle.label === undefined
+        ? { cacheId: handle.cacheId, clientId: handle.clientId }
+        : { cacheId: handle.cacheId, clientId: handle.clientId, label: handle.label },
+    );
+    this.#network.announce(caches);
+  }
+
+  /** Broadcasts this tab's bounded summary on the refresh cadence. */
+  #postState(snapshot: DevtoolsSnapshot): void {
+    const entry = this.#current();
+    if (this.#network === null || entry === undefined) return;
+    this.#network.postState(snapshot, {
+      clientId: entry.handle.clientId,
+      cacheId: entry.handle.cacheId,
+    });
+  }
+
+  /** Runs an action another panel addressed here (or broadcast) through this store. */
+  async #runRemote(envelope: DevtoolsEnvelope<DevtoolsActionPayload>): Promise<void> {
+    if (this.#isDisposed) return;
+    const { method, args } = envelope.payload;
+    if (!REMOTE_METHODS.includes(method)) return;
+    const entry = this.#current();
+    if (entry === undefined) return; // No cache here owns the mutation.
+    try {
+      const actions = entry.handle.actions() as unknown as Record<string, unknown>;
+      const fn = actions[method];
+      if (typeof fn !== 'function') return;
+      await this.commit(
+        () => (fn as (...callArgs: unknown[]) => unknown).apply(actions, args) as Promise<void>,
+      );
+    } catch (error) {
+      this.#emit({ error: describe(error) });
+    }
+  }
+
+  /** The render patch for inspecting a remote tab: its summary, rows and action bundle. */
+  #remoteView(tab: RemoteTab): Partial<DevtoolsStoreState> {
+    const snapshot = tab.snapshot;
+    return {
+      ...this.#information(),
+      targetTab: tab.tabId,
+      snapshot,
+      rows: rowsFromSnapshot(snapshot),
+      nextCursor: null,
+      loading: false,
+      error: null,
+      actions: snapshot === null ? null : this.#remoteActions(tab.tabId),
+    };
+  }
+
+  /**
+   * The action bundle for a remote tab: mutations are posted as addressed envelopes,
+   * reads are served from the received summary (a raw value never crosses tabs), and
+   * every result is fire-and-forget — the sender learns what happened from the tab's
+   * next `tab-state`, not from a return value.
+   */
+  #remoteActions(tabId: string): DevtoolsActions {
+    if (this.#remoteFor?.tabId === tabId) return this.#remoteFor.actions;
+    const post = (method: string, args: unknown[]): void => {
+      const network = this.#network;
+      const entry = this.#current();
+      if (network === null || entry === undefined) return;
+      network.postAction({
+        method,
+        args,
+        targetTab: tabId,
+        clientId: entry.handle.clientId,
+        cacheId: entry.handle.cacheId,
+      });
+    };
+    const unavailable = (what: string): Error =>
+      new Error(
+        `[blaze-cache] cross-tab: ${what} reads a raw value, which never crosses tabs — inspect the summary instead.`,
+      );
+    const actions: DevtoolsActions = {
+      get: (key) => {
+        throw unavailable(`get(${key})`);
+      },
+      peek: (key) => {
+        throw unavailable(`peek(${key})`);
+      },
+      summary: (key) => {
+        const snapshot = this.#state.snapshot;
+        const entry = snapshot?.payload.entries.find((candidate) => candidate.key === key);
+        if (entry === undefined || snapshot === null) {
+          throw new Error(`[blaze-cache] key not found in the remote snapshot: ${key}`);
+        }
+        return entry.value;
+      },
+      set: (key, value, options) => {
+        post('set', [key, value, options]);
+      },
+      delete: (key) => {
+        post('delete', [key]);
+        return true;
+      },
+      clear: () => {
+        post('clear', []);
+      },
+      invalidateTags: (...tags) => {
+        post('invalidateTags', tags);
+        return [];
+      },
+      prune: () => {
+        post('prune', []);
+        return [];
+      },
+      touch: (key, options) => {
+        post('touch', [key, options]);
+        return true;
+      },
+      resetStats: () => {
+        post('resetStats', []);
+      },
+      flush: () => {
+        post('flush', []);
+        return Promise.resolve();
+      },
+      hydrate: () => {
+        post('hydrate', []);
+        return Promise.resolve();
+      },
+      rotate: (generation) => {
+        post('rotate', [generation]);
+        return Promise.resolve();
+      },
+    };
+    this.#remoteFor = { tabId, actions };
+    return actions;
   }
 
   #current(): Attached | undefined {
@@ -393,7 +740,11 @@ export class DevtoolsStore {
    * yields metadata pages straight from IndexedDB; everything else falls back to the
    * bounded snapshot, which already caps rows instead of materialising `entries()`.
    */
-  async #readPage(entry: Attached, cursor: string | undefined): Promise<DevtoolsScanPage> {
+  async #readPage(
+    entry: Attached,
+    cursor: string | undefined,
+    snapshot: DevtoolsSnapshot | null = this.#state.snapshot,
+  ): Promise<DevtoolsScanPage> {
     const persistence = entry.cache.persistence as DevtoolsPersistenceLike | undefined;
     const scan = persistence?.scan;
     if (typeof scan === 'function') {
@@ -406,17 +757,8 @@ export class DevtoolsStore {
         },
       );
     }
-    const now = Date.now();
-    const snapshotRows = this.#state.snapshot?.payload.entries ?? [];
     return {
-      rows: snapshotRows.map((row) => ({
-        key: row.key,
-        tags: row.tags,
-        ttlMs: row.ttlMs,
-        expiresAt: row.ttlMs === null ? null : now + row.ttlMs,
-        storedAt: 0,
-        size: estimateBytes(row.value),
-      })),
+      rows: rowsFromSnapshot(snapshot),
       nextCursor: null,
       truncated: false,
     };

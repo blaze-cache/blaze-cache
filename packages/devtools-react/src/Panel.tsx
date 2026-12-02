@@ -15,6 +15,7 @@ import type { RunAction, SetDraft, SetFields } from './components.js';
 import { withConfirmation } from './confirm.js';
 import { isDevtoolsEnabled, matchesShortcut } from './enabled.js';
 import { DEVTOOLS_CSS } from './styles.js';
+import type { CrossTabStoreOptions } from './store.js';
 import { useDevtools } from './useDevtools.js';
 
 type Tab = 'overview' | 'entries' | 'events' | 'persistence';
@@ -35,6 +36,11 @@ export interface DevtoolsPanelProps {
   position?: 'bottom-right' | 'bottom-left';
   /** Declarative shortcut, e.g. `'mod+shift+k'` (Meta on macOS, Control elsewhere). */
   shortcut?: string;
+  /**
+   * Cross-tab aggregation: one `blaze-cache:devtools:${namespace}` channel while the
+   * panel is open. Omit to keep the panel single-tab (the zero-cost default).
+   */
+  crossTab?: CrossTabStoreOptions;
 }
 
 function describe(error: unknown): string {
@@ -51,18 +57,22 @@ export function DevtoolsPanel({
   maxEvents,
   position = 'bottom-right',
   shortcut = 'mod+shift+k',
+  crossTab,
 }: DevtoolsPanelProps) {
   const enabled = isDevtoolsEnabled(explicitEnabled);
   const observed = useMemo(() => caches ?? (cache === undefined ? [] : [cache]), [cache, caches]);
+  // Declared before the hook below: the cross-tab channel exists exactly while open.
+  const [open, setOpen] = useState(defaultOpen);
   const dev = useDevtools({
     ...(observed.length > 0 ? { caches: observed } : {}),
     enabled,
     label,
     maxEntries,
     maxEvents,
+    // Opening says hello, closing says bye — the plan's "when the panel opens" semantics.
+    crossTab: open ? crossTab : undefined,
   });
 
-  const [open, setOpen] = useState(defaultOpen);
   const [tab, setTab] = useState<Tab>('overview');
   const [filter, setFilter] = useState('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -224,6 +234,17 @@ export function DevtoolsPanel({
                 run={run}
                 commit={dev.commit}
                 onRefresh={dev.refresh}
+                caches={dev.caches}
+                tabs={dev.tabs}
+                hiddenTabs={dev.hiddenTabs}
+                targetTab={dev.targetTab}
+                crossTabEnabled={crossTab !== undefined}
+                onSelectTab={(tabId) => {
+                  // A local selection belongs to this tab's rows; a remote view starts clean.
+                  setSelectedKey(null);
+                  setInspector(null);
+                  dev.selectTab(tabId);
+                }}
               />
             )}
             {tab === 'entries' && (
