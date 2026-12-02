@@ -77,6 +77,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Redaction-by-review becomes redaction-by-enforcement: no raw-value console.*,
+      # no network sinks, no eval sinks in the shipped devtools sources.
+      - name: devtools privacy checks
+        run: pnpm test:privacy
+
       - name: build wasm
         run: pnpm build:wasm
 
