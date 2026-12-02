@@ -79,3 +79,21 @@ export function isSupportedEnvelope(value: unknown): value is DevtoolsEnvelope {
     (value.kind === 'snapshot' || value.kind === 'event' || value.kind === 'action')
   );
 }
+
+/**
+ * How envelopes move between devtools peers. One implementation per medium — in-page
+ * today (same document), `postMessage` for a future browser extension, a dedicated
+ * `BroadcastChannel` for cross-tab aggregation. Everything above the transport speaks
+ * {@link DevtoolsEnvelope}s only and never learns where they came from.
+ */
+export interface DevtoolsTransport {
+  /**
+   * Sends one envelope to the peer(s). An envelope this build cannot interpret is
+   * never put on the wire — a transport only carries what it understands.
+   */
+  post(envelope: DevtoolsEnvelope): void;
+  /** Subscribes to inbound envelopes; returns the unsubscribe function. */
+  on(handler: (envelope: DevtoolsEnvelope) => void): () => void;
+  /** Stops delivery: further `post`/`on` become no-ops. Idempotent. */
+  close(): void;
+}
