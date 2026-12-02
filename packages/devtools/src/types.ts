@@ -185,6 +185,24 @@ export interface SnapshotOptions {
   noEntries?: boolean;
 }
 
+/**
+ * Hands one slice of work to the environment: `requestIdleCallback` in a document, a
+ * `setTimeout(0)` turn elsewhere. Injectable so tests can count slices deterministically.
+ */
+export type IdleScheduler = (task: () => void) => void;
+
+/** Build-mechanics controls for {@link DevtoolsHandle.snapshotAsync}. */
+export interface IdleSnapshotControl {
+  /** Checked between slices; `true` stops the build and resolves `null`. */
+  aborted?(): boolean;
+  /** Slice scheduler. Default: `requestIdleCallback`, else `setTimeout(0)`. */
+  scheduler?: IdleScheduler;
+  /** Hard row cap per slice. Default 64. */
+  sliceRows?: number;
+  /** Hard time cap per slice, in milliseconds. Default 4. */
+  sliceMs?: number;
+}
+
 /** A live attachment. Detach exactly once; after that the handle is a no-op. */
 export interface DevtoolsHandle {
   readonly cacheId: string;
@@ -196,6 +214,17 @@ export interface DevtoolsHandle {
   deref(): DevtoolsCacheLike | undefined;
   /** Builds a bounded snapshot on demand; never called on the hot path. */
   snapshot(options?: SnapshotOptions): DevtoolsSnapshot;
+  /**
+   * The idle-sliced twin of {@link snapshot}: the same envelope, produced in bounded
+   * slices so inspecting a large cache never blocks input. The first slice runs
+   * synchronously; the rest wait for `control.scheduler` (idle callbacks, or `setTimeout`
+   * where those do not exist). Resolves `null` when `control.aborted()` reports true —
+   * the caller discards it instead of rendering superseded work.
+   */
+  snapshotAsync(
+    options?: SnapshotOptions,
+    control?: IdleSnapshotControl,
+  ): Promise<DevtoolsSnapshot | null>;
   /** Recent events, oldest first. */
   events(): readonly DevtoolsEvent[];
   /** Subscribes to new events on this handle. Returns an unsubscribe function. */

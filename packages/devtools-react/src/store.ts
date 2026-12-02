@@ -296,7 +296,17 @@ export class DevtoolsStore {
       this.#remoteFor = null;
     }
     this.#generation += 1;
-    this.#emit({ ...this.#information(), targetTab: this.#targetTab });
+    // The rebuild is idle-sliced now: clear the previous cache's view instead of
+    // showing it under the new selection until the build lands.
+    this.#emit({
+      ...this.#information(),
+      targetTab: this.#targetTab,
+      snapshot: null,
+      rows: [],
+      nextCursor: null,
+      actions: null,
+      loading: true,
+    });
     void this.refresh();
   }
 
@@ -319,7 +329,15 @@ export class DevtoolsStore {
     this.#remoteFor = null;
     this.#generation += 1;
     if (this.#entries.size > 0) {
-      this.#emit({ targetTab: null });
+      // Same rule as select(): the remote summary must not outlive its tab selection.
+      this.#emit({
+        targetTab: null,
+        snapshot: null,
+        rows: [],
+        nextCursor: null,
+        actions: null,
+        loading: true,
+      });
       void this.refresh();
     } else {
       this.#emit({
@@ -382,13 +400,22 @@ export class DevtoolsStore {
       });
       return;
     }
-    let snapshot: DevtoolsSnapshot;
+    let snapshot: DevtoolsSnapshot | null;
     let actions: DevtoolsActions;
     try {
-      snapshot = entry.handle.snapshot({
-        ...(this.#options.maxEntries === undefined ? {} : { maxEntries: this.#options.maxEntries }),
-        ...(this.#hasScan(entry) ? { noEntries: true } : {}),
-      });
+      snapshot = await entry.handle.snapshotAsync(
+        {
+          ...(this.#options.maxEntries === undefined
+            ? {}
+            : { maxEntries: this.#options.maxEntries }),
+          ...(this.#hasScan(entry) ? { noEntries: true } : {}),
+        },
+        // Every refresh bumps the generation, so a superseded build stops between slices
+        // instead of finishing work nobody will see — and the guard below keeps its
+        // result from ever reaching the panel.
+        { aborted: () => generation !== this.#generation || this.#isDisposed },
+      );
+      if (snapshot === null || generation !== this.#generation || this.#isDisposed) return;
       actions = entry.handle.actions();
     } catch (error) {
       this.#emit({ error: describe(error) });

@@ -8,6 +8,7 @@ import {
   PostMessageTransport,
   attach,
   buildSnapshot,
+  buildSnapshotAsync,
   createEnvelope,
   createInPageTransport,
   detach,
@@ -536,5 +537,82 @@ describe('snapshot builder', () => {
     assert.deepEqual(snapshot.payload.entries, []);
     assert.equal(snapshot.payload.totalEntries, 2, 'size() supplies the overview total');
     assert.equal(snapshot.payload.stats.hits, 3, 'stats are still present');
+  });
+
+  it('builds the same envelope asynchronously, one idle slice at a time', async () => {
+    dispose();
+    const values = {};
+    for (let index = 0; index < 200; index += 1) values[`k${index}`] = { index };
+    const cache = fakeCache({ values });
+    const handle = attach(cache, { label: 'idle' });
+
+    let slices = 0;
+    const idle = await handle.snapshotAsync(
+      { maxEntries: 200 },
+      {
+        scheduler: (task) => {
+          slices += 1;
+          task();
+        },
+        sliceRows: 64,
+        sliceMs: Number.POSITIVE_INFINITY, // deterministic: only the row cap governs
+      },
+    );
+    assert.ok(idle, 'the build completed');
+    // The first slice runs synchronously; the remaining 136 rows wait for three slices.
+    assert.equal(slices, Math.ceil(200 / 64) - 1, 'the rest waited for idle slices');
+    assert.equal(idle.payload.entries.length, 200);
+    const sync = handle.snapshot({ maxEntries: 200 });
+    assert.deepEqual(idle.payload, sync.payload, 'identical envelope to the sync build');
+    handle.detach();
+  });
+
+  it('finishes a small cache in the first slice without waiting for idle', async () => {
+    dispose();
+    const cache = fakeCache({ values: { a: 1, b: 2 } });
+    const handle = attach(cache);
+
+    let scheduled = 0;
+    const snapshot = await handle.snapshotAsync(
+      {},
+      {
+        scheduler: (task) => {
+          scheduled += 1;
+          task();
+        },
+      },
+    );
+    assert.ok(snapshot, 'the synchronous first slice was enough');
+    assert.equal(scheduled, 0, 'no idle callback was ever needed');
+
+    // The default scheduler also completes — Node and jsdom take its setTimeout branch,
+    // which is the path the store's refresh runs on outside a browser.
+    assert.ok(await handle.snapshotAsync());
+    handle.detach();
+  });
+
+  it('stops between slices and resolves null when the build was superseded', async () => {
+    dispose();
+    const values = {};
+    for (let index = 0; index < 300; index += 1) values[`k${index}`] = index;
+    const cache = fakeCache({ values });
+
+    let superseded = false;
+    const pending = buildSnapshotAsync(
+      cache,
+      { cacheId: 'c', clientId: 'cl' },
+      { maxEntries: 300 },
+      {
+        aborted: () => superseded,
+        scheduler: (task) => {
+          superseded = true; // the caller's state moved on during the first yield
+          task();
+        },
+        sliceRows: 64,
+        sliceMs: Number.POSITIVE_INFINITY,
+      },
+    );
+    assert.equal(await pending, null, 'a superseded build resolves null, never stale work');
+    assert.equal(superseded, true, 'it stopped at the first check after the yield');
   });
 });

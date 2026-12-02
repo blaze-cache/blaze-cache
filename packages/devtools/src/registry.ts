@@ -5,7 +5,8 @@ import { REDACT_KEY_PATTERNS } from '@blaze-cache/core/shared';
 import { EventFeed } from './feed.js';
 import { createActions } from './actions.js';
 import { makeId } from './protocol.js';
-import { buildSnapshot } from './snapshot.js';
+import { buildSnapshot, buildSnapshotAsync } from './snapshot.js';
+import type { BuildSnapshotContext } from './snapshot.js';
 import type { DevtoolsActions } from './actions.js';
 import type {
   AttachOptions,
@@ -13,6 +14,7 @@ import type {
   DevtoolsEvent,
   DevtoolsHandle,
   DevtoolsSnapshot,
+  IdleSnapshotControl,
   SnapshotOptions,
 } from './types.js';
 
@@ -139,20 +141,30 @@ class Handle implements DevtoolsHandle {
     return this.#ref.deref();
   }
 
+  /** The snapshot context both builders share — identity, redaction, value mode. */
+  #context(): BuildSnapshotContext {
+    return {
+      cacheId: this.cacheId,
+      clientId: this.clientId,
+      label: this.label,
+      redactKeys: this.#options.redactKeys,
+      valueMode: this.#options.valueMode,
+    };
+  }
+
   snapshot(options?: SnapshotOptions): DevtoolsSnapshot {
     const cache = this.deref();
     if (!cache) throw new Error('[blaze-cache/devtools] the observed cache has been collected.');
-    return buildSnapshot(
-      cache,
-      {
-        cacheId: this.cacheId,
-        clientId: this.clientId,
-        label: this.label,
-        redactKeys: this.#options.redactKeys,
-        valueMode: this.#options.valueMode,
-      },
-      options,
-    );
+    return buildSnapshot(cache, this.#context(), options);
+  }
+
+  async snapshotAsync(
+    options?: SnapshotOptions,
+    control: IdleSnapshotControl = {},
+  ): Promise<DevtoolsSnapshot | null> {
+    const cache = this.deref();
+    if (!cache) throw new Error('[blaze-cache/devtools] the observed cache has been collected.');
+    return buildSnapshotAsync(cache, this.#context(), options, control);
   }
 
   events(): readonly DevtoolsEvent[] {

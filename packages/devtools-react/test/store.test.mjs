@@ -238,6 +238,36 @@ describe('DevtoolsStore', () => {
     store.dispose();
   });
 
+  it('a refresh superseded mid-build never emits the stale cache view', async () => {
+    const first = fakeCache();
+    for (let index = 0; index < 200; index += 1) first.set(`bulk:${index}`, { index });
+    const second = fakeCache();
+    second.set('note', 'hi');
+    const store = new DevtoolsStore();
+    const firstId = store.attach(first, { label: 'first' });
+    const secondId = store.attach(second, { label: 'second' });
+    await store.refresh(); // selected cache is still 'first'
+
+    const labels = [];
+    store.subscribe(() => labels.push(store.getState().snapshot?.payload.label ?? null));
+
+    // The 200-row rebuild spills into idle slices; the selection moves while it runs.
+    const superseded = store.refresh();
+    store.select(secondId);
+    await superseded;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    assert.equal(store.getState().snapshot?.payload.label, 'second');
+    assert.ok(labels.includes('second'), "the new selection's view landed");
+    const afterSecond = labels.slice(labels.lastIndexOf('second') + 1);
+    assert.deepEqual(
+      afterSecond.filter((label) => label === 'first'),
+      [],
+      'the superseded build never emitted its stale view afterwards',
+    );
+    store.dispose();
+  });
+
   it('reads metadata pages from scan() and never calls entries()', async () => {
     const calls = [];
     const cache = fakeCache({

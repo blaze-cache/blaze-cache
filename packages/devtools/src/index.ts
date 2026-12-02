@@ -39,7 +39,7 @@ export type {
 } from './crosstab.js';
 export { summarize } from './summarizer.js';
 export type { SummarizeOptions, SummaryTruncation, ValueSummary } from './summarizer.js';
-export { buildSnapshot } from './snapshot.js';
+export { buildSnapshot, buildSnapshotAsync, defaultIdleScheduler } from './snapshot.js';
 export type { BuildSnapshotContext } from './snapshot.js';
 export { EventFeed } from './feed.js';
 export type {
@@ -55,6 +55,8 @@ export type {
   DevtoolsSnapshot,
   DevtoolsSnapshotPayload,
   DevtoolsValueMode,
+  IdleScheduler,
+  IdleSnapshotControl,
   SnapshotEntry,
   SnapshotOptions,
 } from './types.js';
