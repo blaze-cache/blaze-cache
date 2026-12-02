@@ -98,6 +98,7 @@ export const DEVTOOLS_CSS = `
 .blaze-devtools th { position: sticky; top: 0; background: var(--bd-surface); color: var(--bd-muted); font-weight: 600; }
 .blaze-devtools tbody tr:hover { background: #1c2432; }
 .blaze-devtools tbody tr[aria-selected="true"] { background: #223044; }
+.blaze-devtools tbody td, .blaze-devtools tbody td button { white-space: nowrap; }
 .blaze-devtools__tag { display: inline-block; background: var(--bd-raised); border-radius: 3px; padding: 0 5px; margin: 0 2px 2px 0; color: var(--bd-accent); }
 .blaze-devtools__feed { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
 .blaze-devtools__feed li { display: flex; gap: 8px; padding: 3px 6px; border-bottom: 1px solid #232d3d; }

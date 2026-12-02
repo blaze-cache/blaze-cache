@@ -5,8 +5,8 @@
  * That keeps the interaction logic in `Panel`/`DevtoolsStore` and lets `renderToString`
  * cover the whole visual surface without a DOM shim.
  */
-import { useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode, UIEvent } from 'react';
 import type { CacheStats, PersistenceStats } from '@blaze-cache/core';
 import type {
   DevtoolsActions,
@@ -18,6 +18,7 @@ import type {
 } from '@blaze-cache/devtools';
 
 import type { DevtoolsCacheInfo } from './store.js';
+import { FALLBACK_ROW_PX, FALLBACK_VIEWPORT_PX, computeRowWindow } from './virtual.js';
 
 /** The shared action dispatcher: a label for the UI, the mutation, and an optional confirmation. */
 export type RunAction = (
@@ -311,13 +312,44 @@ export function Entries({
   onEdit: (key: string) => void;
   children?: ReactNode;
 }): ReactNode {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [rowHeight, setRowHeight] = useState(FALLBACK_ROW_PX);
+  const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_PX);
+
+  // Measure the first real row and the wrap after commit. Rows are single-line (the
+  // stylesheet forces `nowrap`), so one row stands in for all of them; SSR and jsdom
+  // report 0 and keep the fallbacks, which is exactly what the tests assert against.
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (wrap === null) return;
+    const first = wrap.querySelector('tbody tr:not([aria-hidden="true"])');
+    const height = first === null ? 0 : first.getBoundingClientRect().height;
+    if (height > 0 && height !== rowHeight) setRowHeight(height);
+    const viewport = wrap.clientHeight;
+    if (viewport > 0 && viewport !== viewportHeight) setViewportHeight(viewport);
+  }, [rows, rowHeight, viewportHeight]);
+
+  // Windowed rendering: `loadMore()` can append page after page, and a thousand loaded
+  // rows must not become a thousand `<tr>`s. Small tables skip the window entirely.
+  const visible = computeRowWindow({
+    rowCount: rows.length,
+    scrollTop,
+    rowHeight,
+    viewportHeight,
+  });
+  const windowed = rows.slice(visible.start, visible.end);
+  const onScroll = (event: UIEvent<HTMLDivElement>): void => {
+    setScrollTop(event.currentTarget.scrollTop);
+  };
+
   return (
     <div>
       {children}
       {rows.length === 0 ? (
         <p className="blaze-devtools__empty">No entries on this page.</p>
       ) : (
-        <div className="blaze-devtools__table-wrap">
+        <div className="blaze-devtools__table-wrap" ref={wrapRef} onScroll={onScroll}>
           <table aria-label="cache entries">
             <thead>
               <tr>
@@ -329,7 +361,12 @@ export function Entries({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => {
+              {visible.topPad > 0 && (
+                <tr aria-hidden="true" style={{ height: visible.topPad }}>
+                  <td colSpan={5} />
+                </tr>
+              )}
+              {windowed.map((row) => {
                 const redacted = row.key === '[redacted]';
                 return (
                   <tr key={row.key} aria-selected={row.key === selectedKey}>
@@ -371,6 +408,11 @@ export function Entries({
                   </tr>
                 );
               })}
+              {visible.bottomPad > 0 && (
+                <tr aria-hidden="true" style={{ height: visible.bottomPad }}>
+                  <td colSpan={5} />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

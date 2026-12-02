@@ -235,9 +235,43 @@ describe('presentational components', () => {
     assert.match(html, /Load more/);
     assert.match(html, /value inspector/);
     assert.match(html, /Set entry/);
+    assert.doesNotMatch(html, /aria-hidden/, 'a table that fits renders every row with no spacer');
     // A redacted row has no per-key buttons — the label is not a usable cache key.
     const redactedCell = html.split('[redacted]')[1] ?? '';
     assert.doesNotMatch(redactedCell.slice(0, 400), /delete/);
+  });
+
+  it('windows a long entry table instead of rendering every loaded row', () => {
+    const rows = Array.from({ length: 100 }, (_, index) => ({
+      key: `k${index}`,
+      tags: [],
+      ttlMs: null,
+      expiresAt: null,
+      storedAt: 0,
+      size: 8,
+    }));
+    const html = renderToString(
+      h(Entries, {
+        rows,
+        now: Date.now(),
+        inspector: null,
+        selectedKey: null,
+        nextCursor: null,
+        loading: false,
+        onSelect: noop,
+        onLoadMore: noop,
+        onTouch: noop,
+        onDelete: noop,
+        onEdit: noop,
+      }),
+    );
+    // Fallback measurement (SSR reports no layout): visible = ceil(260/38) = 7 rows plus
+    // 10 overscan → 17 data rows, the header, and one spacer for the rest of the 100.
+    const rendered = (html.match(/<tr/g) ?? []).length;
+    assert.ok(rendered <= 20, `expected a windowed table, got ${rendered} <tr>s`);
+    assert.match(html, />k0</, 'the top of the list is on screen');
+    assert.doesNotMatch(html, />k99</, 'the far end of the list stays out of the DOM');
+    assert.match(html, /aria-hidden="true"/, 'spacer rows stand in for the rest');
   });
 
   it('set form honours the chosen parse mode instead of a prefilled draft', () => {
