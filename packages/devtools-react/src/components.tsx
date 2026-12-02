@@ -13,8 +13,11 @@ import type {
   DevtoolsEvent,
   DevtoolsScanRow,
   DevtoolsSnapshot,
+  RemoteTab,
   ValueSummary,
 } from '@blaze-cache/devtools';
+
+import type { DevtoolsCacheInfo } from './store.js';
 
 /** The shared action dispatcher: a label for the UI, the mutation, and an optional confirmation. */
 export type RunAction = (
@@ -42,17 +45,81 @@ export function Overview({
   run,
   commit,
   onRefresh,
+  caches = [],
+  tabs = [],
+  hiddenTabs = 0,
+  targetTab = null,
+  onSelectTab,
+  crossTabEnabled = false,
 }: {
   snapshot: DevtoolsSnapshot | null;
   actions: DevtoolsActions | null;
   run: RunAction;
   commit: (action: () => void | Promise<void> | undefined) => void;
   onRefresh: () => void;
+  /** Cross-tab aggregation props: absent = the single-tab panel (section hidden). */
+  caches?: readonly DevtoolsCacheInfo[];
+  tabs?: readonly RemoteTab[];
+  hiddenTabs?: number;
+  targetTab?: string | null;
+  onSelectTab?: (tabId: string | null) => void;
+  crossTabEnabled?: boolean;
 }): ReactNode {
   const stats: CacheStats | undefined = snapshot?.payload.stats;
   const persistence: PersistenceStats | null = snapshot?.payload.persistence ?? null;
+  const label = (ref: { cacheId: string; label?: string }): string => ref.label ?? ref.cacheId;
   return (
     <div>
+      {crossTabEnabled && (
+        <div className="blaze-devtools__section">
+          <h3>Tabs</h3>
+          <ul className="blaze-devtools__tablist" aria-label="open tabs">
+            <li>
+              <button
+                type="button"
+                aria-pressed={targetTab === null}
+                onClick={() => onSelectTab?.(null)}
+              >
+                This tab{targetTab === null ? ' · viewing' : ''}
+              </button>
+              <span className="blaze-devtools__muted">
+                {caches.length === 0 ? 'no caches' : caches.map(label).join(', ')}
+              </span>
+            </li>
+            {tabs.map((tab) => (
+              <li key={tab.tabId}>
+                <button
+                  type="button"
+                  aria-pressed={targetTab === tab.tabId}
+                  onClick={() => onSelectTab?.(tab.tabId === targetTab ? null : tab.tabId)}
+                >
+                  {tab.tabId.slice(0, 12)}
+                  {targetTab === tab.tabId ? ' · viewing' : ''}
+                </button>
+                <span className="blaze-devtools__muted">
+                  {tab.caches.map(label).join(', ') || 'no caches'}
+                  {tab.snapshot === null
+                    ? ' · no state yet'
+                    : ` · ${tab.snapshot.payload.size}/${tab.snapshot.payload.capacity} entries · heard ${new Date(tab.seenAt).toLocaleTimeString()}`}
+                </span>
+              </li>
+            ))}
+            {hiddenTabs > 0 && (
+              <li className="blaze-devtools__muted">
+                {hiddenTabs} more {hiddenTabs === 1 ? 'tab' : 'tabs'} not shown (maxTabs cap)
+              </li>
+            )}
+          </ul>
+          {targetTab !== null && (
+            <p className="blaze-devtools__muted">
+              Viewing {targetTab.slice(0, 12)} — mutations apply to that tab.{' '}
+              <button type="button" onClick={() => onSelectTab?.(null)}>
+                Back to this tab
+              </button>
+            </p>
+          )}
+        </div>
+      )}
       <div className="blaze-devtools__cards">
         <Card label="hits" value={stats?.hits ?? 0} />
         <Card label="misses" value={stats?.misses ?? 0} />

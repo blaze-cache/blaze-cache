@@ -84,6 +84,31 @@ describe('DevtoolsPanel', () => {
     for (const tab of ['overview', 'entries', 'events', 'persistence']) {
       assert.match(html, new RegExp(`>${tab}</button>`));
     }
+    assert.doesNotMatch(
+      html,
+      /<ul class="blaze-devtools__tablist"/,
+      'single-tab panel has no tab list',
+    );
+  });
+
+  it('renders the cross-tab tab list when a namespace is configured', () => {
+    const channel = { postMessage() {}, onmessage: null, close() {} };
+    const html = renderToString(
+      h(DevtoolsPanel, {
+        cache: fakeCache(),
+        enabled: true,
+        defaultOpen: true,
+        crossTab: { namespace: 'ssr', channel },
+      }),
+    );
+    assert.match(html, /<ul class="blaze-devtools__tablist"/);
+    assert.match(html, /This tab/);
+    assert.match(html, /no caches/, 'this tab reports an empty selector honestly');
+    assert.doesNotMatch(
+      html,
+      /more <!-- -->tabs<!-- --> not shown/,
+      'no overflow note without an overflow',
+    );
   });
 });
 
@@ -104,6 +129,47 @@ describe('presentational components', () => {
     }
     assert.match(html, /84%/);
     assert.match(html, /Invalidate/);
+    assert.doesNotMatch(
+      html,
+      /<ul class="blaze-devtools__tablist"/,
+      'no cross-tab props, no tab list',
+    );
+  });
+
+  it('overview renders the tab list with summaries, the cap note and the viewing banner', () => {
+    const tabs = [
+      {
+        tabId: 'tab-remote-1',
+        caches: [{ cacheId: 'c1', clientId: 'cl1', label: 'secondary' }],
+        snapshot: { payload: { stats, size: 3, capacity: 100 } },
+        seenAt: 1_700_000_000_000,
+      },
+    ];
+    const html = renderToString(
+      h(Overview, {
+        snapshot: null,
+        actions: null,
+        run: noop,
+        commit: noop,
+        onRefresh: noop,
+        caches: [{ cacheId: 'c0', label: 'primary', size: 1, capacity: 10, selected: true }],
+        tabs,
+        hiddenTabs: 2,
+        targetTab: 'tab-remote-1',
+        crossTabEnabled: true,
+        onSelectTab: noop,
+      }),
+    );
+    // React splits JSX text at expressions with comment markers; assert on plain text.
+    const text = html.replace(/<!--.*?-->/g, '');
+    assert.match(text, /This tab/);
+    assert.match(text, /primary/);
+    assert.match(text, /tab-remote-1/);
+    assert.match(text, /secondary/);
+    assert.match(text, /3\/100 entries/);
+    assert.match(text, /2 more tabs not shown \(maxTabs cap\)/);
+    assert.match(text, /Viewing tab-remote-1/);
+    assert.match(text, /Back to this tab/);
   });
 
   it('event feed filters and renders keys with tab attribution', () => {

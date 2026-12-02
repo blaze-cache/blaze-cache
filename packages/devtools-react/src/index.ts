@@ -14,7 +14,12 @@ export { useDevtools } from './useDevtools.js';
 export type { UseDevtoolsOptions, UseDevtoolsResult } from './useDevtools.js';
 
 export { DevtoolsStore } from './store.js';
-export type { DevtoolsCacheInfo, DevtoolsStoreOptions, DevtoolsStoreState } from './store.js';
+export type {
+  CrossTabStoreOptions,
+  DevtoolsCacheInfo,
+  DevtoolsStoreOptions,
+  DevtoolsStoreState,
+} from './store.js';
 
 export { isDevtoolsEnabled, matchesShortcut } from './enabled.js';
 export { withConfirmation } from './confirm.js';
