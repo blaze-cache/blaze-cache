@@ -30,7 +30,8 @@ off();
 handle.detach(); // restores the core's drop-log state exactly
 ```
 
-`@blaze-cache/devtools-react` (0.5.0-beta.2) adds the in-app panel on top of this package.
+`@blaze-cache/devtools-react` adds the in-app panel on top of this package. As of
+0.5.0-beta.3 the devtools surface is frozen (fixes only through 0.5.x).
 
 ## What it guarantees
 
@@ -60,7 +61,10 @@ handle.detach(); // restores the core's drop-log state exactly
 | `detach(handle \| cache)`                                       | Removes handle(s) and their listeners.                                                    |
 | `list()` / `dispose()`                                          | Inspect live attachments / tear them all down.                                            |
 | `handle.snapshot(options?)`                                     | Builds a versioned `snapshot` envelope on demand.                                         |
+| `handle.snapshotAsync(options?, signal?)`                       | Idle-sliced snapshot build; returns `null` if aborted.                                    |
 | `handle.events()` / `onEvent(listener)`                         | Ring buffer (default 500) and subscriptions.                                              |
 | `summarize(value, options?)`                                    | Bounded, cycle-safe summary of any value; hostile values degrade to markers, never throw. |
+| `buildSnapshot` / `buildSnapshotAsync`                          | Snapshot builders used by handles and stores.                                             |
 | `createEnvelope` / `isDevtoolsEnvelope` / `isSupportedEnvelope` | Versioned protocol (`protocol: 1`).                                                       |
+| `CrossTabNetwork`, `crossTabChannelName`, `DEFAULT_MAX_TABS`    | Cross-tab aggregation channel (open only while a consumer enables it).                    |
 | `isBlazeRecord`, `REDACT_KEY_PATTERNS`, …                       | Re-exports of the frozen `@blaze-cache/core/shared` contract.                             |
