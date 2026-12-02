@@ -32,8 +32,13 @@ export type {
 export { initBlazeWasm, loadBlazeWasm, wasmLinearMemory, wasmUrl } from './wasm.js';
 export type { WasmInitInput, WasmLoadOptions, WasmSource } from './wasm.js';
 
-export { MultiTabSync } from './multitab.js';
-export type { MultiTabOptions, MultiTabStrategy, Version as MultiTabVersion } from './multitab.js';
+export { MultiTabSync, compareVersions, HlcOrder } from './multitab.js';
+export type {
+  HlcStamp,
+  MultiTabOptions,
+  MultiTabStrategy,
+  Version as MultiTabVersion,
+} from './multitab.js';
 
 export { indexedDbPersistence } from './persistence/indexeddb.js';
 export type {

@@ -137,6 +137,42 @@ class Clock {
   }
 }
 
+/**
+ * The ordering surface a non-sync peer needs from the HLC: stamp outgoing messages,
+ * observe incoming ones, and ask whether an incoming stamp has already been superseded.
+ *
+ * Devtools cross-tab aggregation (0.5.0-beta.3) uses it to drop a stale addressed action
+ * without pulling the mutation-sync layer into view code — the same total order the sync
+ * path enforces, so a panel write can never land behind a newer one.
+ */
+export class HlcOrder {
+  readonly #clock = new Clock();
+  #last: Version | null = null;
+
+  /** Advances the clock past `stamp` and records it as the high-water mark. */
+  observe(stamp: Version): void {
+    this.#clock.observe(stamp);
+    if (this.#last === null || compareVersions(stamp, this.#last) > 0) {
+      this.#last = stamp;
+    }
+  }
+
+  /** A fresh stamp for an outgoing message: newer than anything observed so far. */
+  tick(clientId: string, seq: number): Version {
+    const version = this.#clock.tick(clientId, seq);
+    this.#last = version;
+    return version;
+  }
+
+  /**
+   * `true` when `stamp` is not newer than everything seen so far — a replay, or a write
+   * created behind this tab's clock. The caller drops the message instead of applying it.
+   */
+  stale(stamp: Version): boolean {
+    return this.#last !== null && compareVersions(stamp, this.#last) <= 0;
+  }
+}
+
 /** Would `BroadcastChannel` structured-clone this value? Used for the fallback strategy. */
 function isCloneable(value: unknown): boolean {
   if (value === undefined || value === null) return true;
