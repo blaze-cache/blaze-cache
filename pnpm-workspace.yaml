@@ -2,6 +2,7 @@ packages:
   - 'packages/*'
   - 'examples/*'
   - 'benchmarks/*'
+  - 'tests/*'
 allowBuilds:
   esbuild: true
 overrides:
