@@ -26,6 +26,17 @@ export {
 export type { DevtoolsEnvelope, DevtoolsKind, DevtoolsTransport } from './protocol.js';
 export { createInPageTransport, PostMessageTransport } from './transport.js';
 export type { PostMessageTransportOptions } from './transport.js';
+export { CrossTabNetwork, crossTabChannelName, DEFAULT_MAX_TABS } from './crosstab.js';
+export type {
+  CrossTabCacheRef,
+  CrossTabChannel,
+  CrossTabHandlers,
+  CrossTabOptions,
+  DevtoolsActionPayload,
+  DevtoolsHelloPayload,
+  DevtoolsTabStatePayload,
+  RemoteTab,
+} from './crosstab.js';
 export { summarize } from './summarizer.js';
 export type { SummarizeOptions, SummaryTruncation, ValueSummary } from './summarizer.js';
 export { buildSnapshot } from './snapshot.js';
