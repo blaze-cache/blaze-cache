@@ -40,6 +40,19 @@ function pct(rate: number | undefined): string {
   return rate === undefined ? '0%' : `${Math.round(rate * 100)}%`;
 }
 
+/**
+ * `JSON.stringify` throws on BigInt and cyclic structures. The inspector can be showing
+ * a hostile peer's `tab-state` row, so an unserializable value must degrade to a marker
+ * instead of unmounting the whole React root mid-render.
+ */
+function safeJson(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return '[unserializable value]';
+  }
+}
+
 export function Overview({
   snapshot,
   actions,
@@ -426,7 +439,7 @@ export function Entries({
       )}
       <div className="blaze-devtools__inspector" aria-label="value inspector">
         <strong>value inspector</strong>
-        <pre>{JSON.stringify(inspector ?? { kind: 'none' }, null, 2)}</pre>
+        <pre>{safeJson(inspector ?? { kind: 'none' })}</pre>
       </div>
     </div>
   );
