@@ -7,17 +7,19 @@
  * touches sync. Three lifecycle payload kinds ride it (`hello`, `bye`, `tab-state`)
  * alongside addressed `action` envelopes.
  *
- * Everything on this channel is interpretable **without a value**: `hello` carries cache
- * identity only, `tab-state` carries the bounded summary the store already builds (the
- * store never attaches with `valueMode: 'full'`, so entries are redaction-aware
- * summaries), and addressed actions carry keys, options and — for an explicit `set` —
- * the value the user asked to write. No raw cache value is ever relayed as telemetry.
+ * No live value ever crosses this channel: `hello` carries cache identity only,
+ * `tab-state` carries the bounded, redaction-aware summary the store already builds (the
+ * store never attaches with `valueMode: 'full'`; scalar and string summary content up to
+ * 200 chars is embedded by design — never a live reference or an unbounded payload), and
+ * addressed actions carry keys, options and — for an explicit `set` — the value the user
+ * asked to write. No raw cache value is ever relayed as telemetry.
  *
  * Ordering follows 0.4.0's HLC: every cross-tab action carries the sender's stamp, and
  * a receiver whose clock has advanced past it drops the action as stale instead of
  * creating a write that lands behind a newer one.
  */
 import { HlcOrder } from '@blaze-cache/core';
+import type { HlcStamp } from '@blaze-cache/core';
 
 import { TAB_ID, createEnvelope, isDevtoolsEnvelope, isSupportedEnvelope } from './protocol.js';
 import type { DevtoolsEnvelope } from './protocol.js';
@@ -25,6 +27,36 @@ import type { DevtoolsSnapshot } from './types.js';
 
 /** The default remote-tab cap: a `hello` beyond it is counted, never queued. */
 export const DEFAULT_MAX_TABS = 8;
+
+/**
+ * How far ahead of this tab's own clock an incoming stamp may claim to be. Real peers can
+ * be a few seconds out of sync; nothing legitimate is minutes ahead. The bound exists so
+ * one hostile `p: 8.64e15` (or `Infinity`) cannot pin the receiver's clock so far forward
+ * that every future action reads as stale until reload.
+ */
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * A stamp must be a plausible HLC reading before it touches this tab's clock: the right
+ * shape, finite numbers, and physical time inside the skew bound. Anything else is
+ * dropped **without being observed** — a malformed stamp must not throw out of the
+ * receive path, and a far-future one must not poison the high-water mark.
+ */
+function isSaneStamp(stamp: unknown): stamp is HlcStamp {
+  if (stamp === null || typeof stamp !== 'object') return false;
+  const { p, l, c, s } = stamp as Record<string, unknown>;
+  return (
+    typeof p === 'number' &&
+    Number.isFinite(p) &&
+    p >= 0 &&
+    p <= Date.now() + MAX_CLOCK_SKEW_MS &&
+    typeof l === 'number' &&
+    Number.isFinite(l) &&
+    typeof c === 'string' &&
+    typeof s === 'number' &&
+    Number.isFinite(s)
+  );
+}
 
 /** The channel name cross-tab aggregation uses for one namespace. */
 export function crossTabChannelName(namespace: string): string {
@@ -112,11 +144,27 @@ function readCaches(payload: unknown): CrossTabCacheRef[] | null {
   return refs;
 }
 
-/** Validates the `tab-state` snapshot: a real, protocol-current snapshot envelope. */
+/**
+ * Validates the `tab-state` snapshot before the store ever derives rows or the panel
+ * renders cards from it. A hostile or buggy same-origin peer can post any shape, and the
+ * crash-prone structure — payload object, entry rows with string keys, tag arrays and a
+ * numeric-or-null TTL — is checked here; anything else degrades to "dropped" instead of
+ * a `TypeError` inside a `BroadcastChannel` handler or React render.
+ */
 function readSnapshot(payload: unknown): DevtoolsSnapshot | null {
   if (payload === null || typeof payload !== 'object') return null;
   const snapshot = (payload as { snapshot?: unknown }).snapshot;
   if (!isDevtoolsEnvelope(snapshot) || snapshot.kind !== 'snapshot') return null;
+  const body: unknown = snapshot.payload;
+  if (body === null || typeof body !== 'object') return null;
+  if (!Array.isArray((body as { entries?: unknown }).entries)) return null;
+  for (const row of (body as { entries: unknown[] }).entries) {
+    if (row === null || typeof row !== 'object') return null;
+    const { key, tags, ttlMs } = row as Record<string, unknown>;
+    if (typeof key !== 'string') return null;
+    if (!Array.isArray(tags)) return null;
+    if (ttlMs !== null && typeof ttlMs !== 'number') return null;
+  }
   return snapshot as DevtoolsSnapshot;
 }
 
@@ -366,6 +414,7 @@ export class CrossTabNetwork {
       this.#handlers.onAction(envelope as DevtoolsEnvelope<DevtoolsActionPayload>);
       return;
     }
+    if (!isSaneStamp(envelope.stamp)) return; // Malformed or far-future: never observed.
     if (this.#order.stale(envelope.stamp)) return; // Behind this tab's clock: drop it.
     this.#order.observe(envelope.stamp);
     this.#handlers.onAction(envelope as DevtoolsEnvelope<DevtoolsActionPayload>);
