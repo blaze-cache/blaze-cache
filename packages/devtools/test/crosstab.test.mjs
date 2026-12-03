@@ -278,6 +278,48 @@ describe('tab-state summaries', () => {
     a.close();
     stranger.close();
   });
+
+  it('drops a hostile tab-state snapshot instead of crashing the render path', () => {
+    const channel = makeChannelFactory();
+    const seen = recorder();
+    const a = new CrossTabNetwork(
+      { namespace: 'app', channel: channel('blaze-cache:devtools:app'), tabId: 'tab-a' },
+      recorder().handlers,
+    );
+    new CrossTabNetwork(
+      { namespace: 'app', channel: channel('blaze-cache:devtools:app'), tabId: 'tab-b' },
+      seen.handlers,
+    );
+    const wire = channel('blaze-cache:devtools:app');
+    a.announce([cacheRef()]);
+    a.postState(snapshotEnvelope(5), { clientId: 'client-1', cacheId: 'cache-1' });
+    assert.equal(seen.calls.tabs.at(-1).snapshots[0]?.payload.size, 5);
+
+    // A hostile same-origin peer posts from a tracked tab's id any shape it likes. Every
+    // malformed shape must degrade to a dropped message — never a TypeError out of the
+    // receive path or into a React render.
+    const hostile = (snapshot) =>
+      wire.postMessage({
+        ...createEnvelope('client-1', 'cache-1', 'tab-state', { snapshot }, 'tab-a'),
+      });
+    hostile(null);
+    hostile({ ...snapshotEnvelope(9), payload: null });
+    hostile({ ...snapshotEnvelope(9), payload: { entries: 'boom' } });
+    hostile({ ...snapshotEnvelope(9), payload: { entries: [{ key: 42, tags: [], ttlMs: null }] } });
+    hostile({
+      ...snapshotEnvelope(9),
+      payload: { entries: [{ key: 'k', tags: null, ttlMs: null }] },
+    });
+    hostile({
+      ...snapshotEnvelope(9),
+      payload: { entries: [{ key: 'k', tags: [], ttlMs: 'soon' }] },
+    });
+
+    const last = seen.calls.tabs.at(-1);
+    assert.equal(last.snapshots[0]?.payload.size, 5, 'a hostile snapshot is dropped, not merged');
+    a.close();
+    wire.close();
+  });
 });
 
 describe('addressed actions and HLC stale-drop', () => {
@@ -407,6 +449,47 @@ describe('addressed actions and HLC stale-drop', () => {
     });
     wire.postMessage({ not: 'an envelope' });
     assert.equal(seen.calls.actions.length, 2, 'unknown peers degrade to silence');
+    target.close();
+    sender.close();
+  });
+
+  it('drops malformed or far-future stamps without observing or throwing', () => {
+    const { target, sender, wire, seen } = bus();
+
+    const reject = (stamp) =>
+      wire.postMessage({
+        ...createEnvelope(
+          'client-s',
+          'cache-s',
+          'action',
+          { method: 'clear', args: [] },
+          'tab-sender',
+        ),
+        targetTab: 'tab-target',
+        stamp,
+      });
+
+    reject(null);
+    reject('not-a-stamp');
+    reject({ p: NaN, l: 0, c: 'tab-sender', s: 0 });
+    reject({ p: Number.POSITIVE_INFINITY, l: 0, c: 'tab-sender', s: 0 });
+    reject({ p: Date.now() + 10 * 60_000, l: 0, c: 'tab-sender', s: 0 }); // past the 5-min skew bound
+    assert.equal(seen.calls.actions.length, 0, 'malformed or far-future stamps are dropped');
+
+    // The receiver's clock must be untouched by the rejects: the next sane action lands.
+    sender.postAction({
+      method: 'prune',
+      args: [],
+      targetTab: 'tab-target',
+      clientId: 'client-s',
+      cacheId: 'cache-s',
+    });
+    assert.equal(
+      seen.calls.actions.length,
+      1,
+      'the next sane action still lands after the rejects',
+    );
+
     target.close();
     sender.close();
   });
