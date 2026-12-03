@@ -223,4 +223,24 @@ describe('live: real public API', () => {
     const hitBytes = new Uint8Array(await hit.arrayBuffer());
     assert.deepEqual(hitBytes, storedBytes, 'the replayed body is byte-identical');
   });
+
+  it('tag invalidation on a real cached response forces a refetch', { skip: SKIP }, async () => {
+    const cache = await makeCache();
+    const { api, requests } = blazeApi(cache);
+
+    const miss = await settle(api.get(REPO));
+    assert.equal(miss.headers.get('x-blaze-cache'), 'MISS');
+    await whenStored(cache, 'the real response was stored');
+
+    const hit = await settle(api.get(REPO));
+    assert.equal(requests(), 1, 'no second round-trip left the process');
+    assert.equal(hit.headers.get('x-blaze-cache'), 'HIT');
+
+    cache.invalidateTags('ky');
+    assert.deepEqual(cache.keys(), [], 'all ky-tagged entries dropped');
+
+    const again = await settle(api.get(REPO));
+    assert.equal(again.headers.get('x-blaze-cache'), 'MISS', 'refetched after invalidation');
+    assert.equal(requests(), 2, 'the invalidation really cleared the real entry');
+  });
 });

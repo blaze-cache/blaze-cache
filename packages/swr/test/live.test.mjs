@@ -160,4 +160,25 @@ describe('live: real public API', () => {
     assert.ok(second.storedAt >= first.storedAt, 'the write is fresher or equal');
     assert.deepEqual(second.data, first.data, 'same payload on the wire');
   });
+
+  it('tag invalidation drops the persisted SWR envelope', { skip: SKIP }, async () => {
+    const cache = await makeCache();
+    const { fetcher, requests } = realFetcher();
+    const swr = runMiddleware(cache, {}, REPO, fetcher);
+    const key = resolveBlazeKey(REPO);
+
+    const data = await swr.fetcher(REPO);
+    assert.equal(requests(), 1, 'the fetcher hit the network exactly once');
+
+    for (const tag of DEFAULT_TAGS) {
+      assert.ok(cache.hasTag(key, tag), `under the default tag '${tag}'`);
+    }
+
+    for (const tag of DEFAULT_TAGS) {
+      cache.invalidateTags(tag);
+    }
+    assert.equal(cache.size(), 0, 'the persisted envelope was purged');
+    assert.ok(!cache.hasTag(key, DEFAULT_TAGS[0]), 'the tag is gone from the key');
+    assert.equal(requests(), 1, 'no invalidation round-trip went out');
+  });
 });

@@ -227,4 +227,25 @@ describe('live: real public API', () => {
       '…and the replay carries it',
     );
   });
+
+  it('tag invalidation on a real cached response forces a refetch', { skip: SKIP }, async () => {
+    const cache = await makeCache();
+    const { instance, requests } = realApi(cache);
+
+    const miss = await instance.get(REPO);
+    assert.equal(miss.headers.get('x-blaze-cache'), 'MISS');
+    assert.equal(miss.data.full_name, 'blaze-cache/blaze-cache');
+
+    const hit = await instance.get(REPO);
+    assert.equal(hit.headers.get('x-blaze-cache'), 'HIT');
+    assert.equal(requests(), 1, 'the real entry was reusable');
+
+    cache.invalidateTags('axios');
+    assert.deepEqual(cache.keys(), [], 'all axios entries dropped');
+
+    const again = await instance.get(REPO);
+    assert.equal(again.headers.get('x-blaze-cache'), 'MISS');
+    assert.equal(requests(), 2, 'the invalidation really cleared the real entry');
+    assert.equal(again.data.full_name, 'blaze-cache/blaze-cache');
+  });
 });

@@ -374,4 +374,27 @@ describe('live: real public API', () => {
       );
     }
   });
+
+  it('tag invalidation on a real cached response forces a refetch', { skip: SKIP }, async () => {
+    const cache = await makeCache();
+    const { fetch, requests } = realNetwork(cache, { ttlMs: 30_000 });
+
+    const miss = await fetch(REPO);
+    assert.equal(miss.headers.get('x-blaze-cache'), 'MISS');
+    const first = await miss.json();
+    assert.equal(first.full_name, 'blaze-cache/blaze-cache', 'the real body parsed');
+
+    const hit = await fetch(REPO);
+    assert.equal(hit.headers.get('x-blaze-cache'), 'HIT');
+    assert.equal(requests(), 1, 'the real entry was reusable');
+
+    cache.invalidateTags('fetch');
+    assert.deepEqual(cache.keys(), [], 'all fetch-tagged entries dropped');
+
+    const again = await fetch(REPO);
+    assert.equal(again.headers.get('x-blaze-cache'), 'MISS', 'refetched after invalidation');
+    assert.equal(requests(), 2, 'the invalidation really cleared the real entry');
+    const payload = await again.json();
+    assert.deepEqual(payload, first, 'the fresh response is the same real body');
+  });
 });
