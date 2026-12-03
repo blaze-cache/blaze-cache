@@ -26,6 +26,7 @@ import {
   dehydrateBlazeQueryClient,
   hashQueryKey,
   hydrateBlazeQueryClient,
+  invalidateBlazeQueries,
   prefetchBlazeQuery,
   readBlazeRecord,
   resolveQueryHash,
@@ -169,4 +170,38 @@ describe('live: real public API', () => {
 
     assert.equal(cache.size(), 0, 'a failed prefetch leaves no mirror entry');
   });
+
+  it(
+    'a tag invalidateBlazeQueries purge removes the real mirror entry and a reload cannot unpick it',
+    { skip: SKIP },
+    async () => {
+      const cache = await makeCache();
+      const client = createBlazeQueryClient({ cache });
+      const counter = { calls: 0 };
+
+      await prefetchBlazeQuery(cache, client, {
+        queryKey: QUERY_KEY,
+        queryFn: realQueryFn(counter),
+      });
+      assert.equal(counter.calls, 1, 'the real prefetch ran the queryFn exactly once');
+      assert.equal(cache.size(), 1, 'the real response was mirrored');
+
+      await invalidateBlazeQueries(cache, client, { tags: ['react-query'] });
+
+      assert.equal(cache.size(), 0, 'the persisted mirror entry was purged');
+      const hash = resolveQueryHash(client, QUERY_KEY);
+      const query = client.getQueryCache().get(hash);
+      assert.ok(query, 'the TanStack query survives to be refetched');
+      assert.equal(query.isStale(), true, 'TanStack was told to invalidate');
+
+      // A reload must not be able to paint the pre-invalidation data back from the store.
+      const freshCache = await makeCache();
+      const freshClient = createBlazeQueryClient({ cache: freshCache });
+      assert.equal(
+        readBlazeRecord(freshCache, freshClient, { queryKey: QUERY_KEY }),
+        undefined,
+        'a fresh session reads nothing for a purged key',
+      );
+    },
+  );
 });

@@ -30,7 +30,11 @@ import { installBlazeCache } from '@blaze-cache/axios';
 import { createBlazeFetch } from '@blaze-cache/fetch';
 import { createBlazeKy } from '@blaze-cache/ky';
 import { createBlazeOfetch } from '@blaze-cache/ofetch';
-import { createBlazeQueryClient, prefetchBlazeQuery } from '@blaze-cache/react-query';
+import {
+  createBlazeQueryClient,
+  invalidateBlazeQueries,
+  prefetchBlazeQuery,
+} from '@blaze-cache/react-query';
 import { blazeSWRMiddleware } from '@blaze-cache/swr';
 
 import { createDiagnosticCache } from './wasm-diagnostics.mjs';
@@ -315,4 +319,55 @@ describe('live: six integrations, one shared cache', () => {
       'fetch went out twice, ky and ofetch once each — their re-reads replayed from the store',
     );
   });
+
+  it(
+    'a default-tag purge removes exactly that integration’s entry — axios and swr included',
+    { skip: SKIP },
+    async () => {
+      const cache = await makeCache();
+      const network = realNetwork();
+      const { axiosApi, fetchWrap, ofetchApi, kyApi, prefetch, rqClient, swr } = allIntegrations(
+        cache,
+        network,
+      );
+
+      const ax = await axiosApi.get(REPO);
+      assert.equal(ax.headers.get('x-blaze-cache'), 'MISS');
+      const f = await fetchWrap(REPO);
+      assert.equal(f.headers.get('x-blaze-cache'), 'MISS');
+      const k = await kyApi.get(REPO);
+      assert.equal(k.headers.get('x-blaze-cache'), 'MISS');
+      const o = await ofetchApi.raw(REPO);
+      assert.equal(o.headers.get('x-blaze-cache'), 'MISS');
+      await prefetch();
+      const run = swr();
+      await run.fetcher(REPO);
+      await whenStored(cache, 6);
+      assert.equal(cache.size(), 6, 'one entry per integration on the shared cache');
+
+      cache.invalidateTags('axios');
+      assert.equal(cache.size(), 5, 'only axios’s entry was purged');
+      assert.equal(
+        (await axiosApi.get(REPO)).headers.get('x-blaze-cache'),
+        'MISS',
+        'axios pays the network again',
+      );
+      assert.equal(
+        (await fetchWrap(REPO)).headers.get('x-blaze-cache'),
+        'HIT',
+        'the untouched integrations keep replaying',
+      );
+
+      cache.invalidateTags('swr');
+      assert.equal(cache.size(), 4, 'only swr’s envelope was purged');
+
+      await invalidateBlazeQueries(cache, rqClient, { tags: ['react-query'] });
+      assert.equal(cache.size(), 3, 'only the react-query mirror entry was purged');
+
+      // The survivors still replay from the shared store — the purges did not hollow it out.
+      assert.equal((await fetchWrap(REPO)).headers.get('x-blaze-cache'), 'HIT');
+      assert.equal((await ofetchApi.raw(REPO)).headers.get('x-blaze-cache'), 'HIT');
+      assert.equal((await kyApi.get(REPO)).headers.get('x-blaze-cache'), 'HIT');
+    },
+  );
 });
