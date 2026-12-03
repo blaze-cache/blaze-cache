@@ -150,7 +150,24 @@ test('an addressed action with a stale stamp is dropped', async ({ context }) =>
     });
   }, tabIdB);
 
-  await b.waitForTimeout(300);
+  // Delivery fence instead of a sleep: a second, validly-stamped action sent after the
+  // stale one. One BroadcastChannel preserves order, so once the fence lands the stale
+  // action has already been processed — and dropped — however slow the runner is.
+  await a.evaluate((targetTab) => {
+    const { postRaw, DEVTOOLS_PROTOCOL, tabId } = window.__harness;
+    postRaw({
+      protocol: DEVTOOLS_PROTOCOL,
+      tabId,
+      clientId: tabId,
+      cacheId: '',
+      ts: Date.now(),
+      kind: 'action',
+      targetTab,
+      stamp: { p: Date.now() + 120_000, l: 0, c: tabId, s: 1 },
+      payload: { method: 'set', args: ['fence:key', '"landed"', { parse: 'json' }] },
+    });
+  }, tabIdB);
+  await expect.poll(() => b.evaluate(() => window.__harness.cache.get('fence:key'))).toBe('landed');
   expect(await b.evaluate(() => window.__harness.cache.get('stale:key'))).toBeUndefined();
   // The receiver is healthy: a normal local write still works.
   await b.evaluate(() => window.__harness.cache.set('alive:key', 'ok'));

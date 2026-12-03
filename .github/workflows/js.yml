@@ -1,13 +1,17 @@
 # CI for the JavaScript side: the packages under `packages/`.
 #
-# Two jobs, kept apart on purpose:
+# Four jobs, kept apart on purpose:
 #
-#   test  — the offline suites on every push/PR. They run against stub adapters and canned
-#           payloads, so they are fully deterministic: no network, no rate limits.
-#   live  — the opt-in suites against real public APIs, on a nightly cron and manual
-#           dispatch only. GitHub's unauthenticated limit is 60 requests/hour and third
-#           parties can be down, slow, or quietly rewriting their headers — none of which
-#           should ever fail an unrelated PR.
+#   test    — the offline suites on every push/PR. They run against stub adapters and
+#             canned payloads, so they are fully deterministic: no network, no rate limits.
+#   browser — the Playwright devtools suites (tests/browser). They need pinned browser
+#             binaries, so they install them in their own job instead of slowing the
+#             offline suites down; the offline job's test step excludes that workspace.
+#   bench   — the same-runner A/B gate against the committed baseline.
+#   live    — the opt-in suites against real public APIs, on a nightly cron and manual
+#             dispatch only. GitHub's unauthenticated limit is 60 requests/hour and third
+#             parties can be down, slow, or quietly rewriting their headers — none of which
+#             should ever fail an unrelated PR.
 #
 # Rust formatting/clippy stay in rust.yml; this workflow owns wasm + TS + the JS tests.
 name: JavaScript
