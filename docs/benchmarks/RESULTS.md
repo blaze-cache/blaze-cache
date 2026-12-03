@@ -204,10 +204,16 @@ and [`beta3-devtools-attached.json`](../../benchmarks/results/beta3-devtools-att
 reproduce with the commands in
 [`benchmarks/browser/README.md`](../../benchmarks/browser/README.md#devtools-overhead---devtools).
 
-**Detached matches baseline — the gate.** Every rival row moves by −5%…+8%, inside its
-own spread, and blaze's headline sits at 206.6 ns/op against the published 208.6. The
-harness is stable; everything below is the panel, not the machine. (This section uses the
-default sample budget; the Stage 4 rows used `--quick` — compare within each section.)
+**Detached matches baseline — the gate.** Blaze's headline sits at 206.6 ns/op against
+the published 208.6 — a −1% move, inside that row's ±8% spread. The 28 rival control rows
+show no systematic shift between the runs (16 up, 12 down, median +0.2%), but they are not
+perfectly flat: they range −4.8%…+17.7%, and five sit outside their own run-to-run spread —
+`persistence-flush|QuickLRU + written queue` is the outlier at +17.7% on a ±12% row; the
+other four are `fill|QuickLRU` (−4.8%), `get-hit|lru-cache` (+6.3%), `get-miss|lru-cache`
+(+4.1%) and `ttl-churn|QuickLRU + tag index` (−4.3%). The gate is the blaze headline, and
+with the control group otherwise in noise everything below is the panel, not the machine.
+(This section uses the default sample budget; the Stage 4 rows used `--quick` — compare
+within each section.)
 
 `ns/op` on the blaze rows only, attached against detached:
 
