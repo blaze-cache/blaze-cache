@@ -364,6 +364,26 @@ describe('event feed', () => {
     assert.deepEqual(seen, ['set', 'get', 'delete', 'clear']);
     assert.equal(feed.events()[0].clientId, 'client-x');
   });
+
+  it('redacts feed keys through the effective redaction list', () => {
+    dispose();
+    const cache = fakeCache();
+    const handle = attach(cache, { redactKeys: [/^internal:/] });
+    const seen = [];
+    handle.onEvent((event) => seen.push(event));
+
+    cache.emit({ type: 'set', key: 'Authorization' });
+    cache.emit({ type: 'set', key: 'internal:42' });
+    cache.emit({ type: 'set', key: 'user:1' });
+    assert.deepEqual(
+      seen.map((event) => event.key),
+      ['[redacted]', '[redacted]', 'user:1'],
+      'the built-in deny-list plus the caller extras all redact feed keys',
+    );
+
+    handle.detach();
+    dispose();
+  });
 });
 
 describe('registry and zero-cost lifecycle', () => {
@@ -439,7 +459,11 @@ describe('registry and zero-cost lifecycle', () => {
     );
     assert.throws(() => attach(cache, { label: 'two' }), /detach\(\) first/);
     assert.throws(() => attach(cache, { valueMode: 'full' }), /detach\(\) first/);
-    assert.throws(() => attach(cache, { redactKeys: [] }), /detach\(\) first/);
+    assert.equal(
+      attach(cache, { redactKeys: [] }),
+      handle,
+      'an empty extras list restates the built-in deny-list, so it is not a conflict',
+    );
     assert.equal(cache.onCalls(), 1, 'a rejected re-attach registers no listener');
 
     handle.detach();
