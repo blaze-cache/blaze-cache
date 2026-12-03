@@ -32,6 +32,7 @@
     "bench:ci": "pnpm bench -- --quick --out=benchmarks/results/current.node.json > /dev/null && node scripts/compare-bench.mjs benchmarks/results/current.node.json benchmarks/results/baseline.node.json",
     "publish": "pnpm build && pnpm -r publish --no-git-checks",
     "publish:beta": "pnpm build && pnpm -r publish --tag beta --no-git-checks",
+    "push:no-verify": "git push --no-verify origin HEAD",
     "lint": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && pnpm typecheck && pnpm lint:js && pnpm format:check",
     "lint:js": "eslint .",
     "format": "prettier --write .",
