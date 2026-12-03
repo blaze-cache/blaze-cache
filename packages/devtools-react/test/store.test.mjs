@@ -168,6 +168,20 @@ describe('DevtoolsStore', () => {
     store.dispose();
   });
 
+  it('does not resurrect a stale snapshot after the panel is disabled', async () => {
+    const cache = fakeCache();
+    const store = new DevtoolsStore({ refreshMs: 10 });
+    store.attach(cache);
+    store.configure({ enabled: false });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const state = store.getState();
+    assert.deepEqual(state.caches, []);
+    assert.equal(state.snapshot, null, 'the in-flight refresh cannot resurrect a view');
+    assert.equal(state.actions, null, 'the in-flight refresh cannot resurrect an action bundle');
+    assert.equal(state.loading, false);
+    store.dispose();
+  });
+
   it('follows snapshots, events and selection, then disposes cleanly', async () => {
     const first = fakeCache();
     const second = fakeCache();

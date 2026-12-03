@@ -214,6 +214,10 @@ export class DevtoolsStore {
       this.#closeNetwork();
     }
     if (!this.#canAttach() && this.#entries.size > 0) {
+      // Invalidate in-flight refresh/readPage work first: without this bump a pending
+      // `snapshotAsync` resumes after teardown and re-populates the disabled store with
+      // a stale snapshot from a detached handle.
+      this.#generation += 1;
       this.#removeAll();
       this.#emit(EMPTY_STATE);
     }
@@ -402,6 +406,7 @@ export class DevtoolsStore {
     }
     let snapshot: DevtoolsSnapshot | null;
     let actions: DevtoolsActions;
+    let broadcast: DevtoolsSnapshot;
     try {
       snapshot = await entry.handle.snapshotAsync(
         {
@@ -417,13 +422,26 @@ export class DevtoolsStore {
       );
       if (snapshot === null || generation !== this.#generation || this.#isDisposed) return;
       actions = entry.handle.actions();
+      broadcast = snapshot;
+      if (this.#hasScan(entry) && this.#network !== null) {
+        // A paged cache's local snapshot skips entries (the panel reads them via
+        // `scan()`), but a remote tab has no scan cursor — broadcast a bounded,
+        // entries-bearing build instead, or remote inspection would always see
+        // "No entries on this page." for the common persistence configuration.
+        const bounded = await entry.handle.snapshotAsync(
+          this.#options.maxEntries === undefined ? {} : { maxEntries: this.#options.maxEntries },
+          { aborted: () => generation !== this.#generation || this.#isDisposed },
+        );
+        if (bounded === null || generation !== this.#generation || this.#isDisposed) return;
+        broadcast = bounded;
+      }
     } catch (error) {
       this.#emit({ error: describe(error) });
       return;
     }
     // Our own summary rides the refresh cadence. It is value-free by construction: the
     // store never attaches with `valueMode: 'full'`, so entries are summaries only.
-    this.#postState(snapshot);
+    this.#postState(broadcast);
     if (this.#targetTab !== null) {
       // The panel inspects a remote tab: this rebuild only feeds the broadcast and must
       // not clobber that view.
@@ -539,10 +557,22 @@ export class DevtoolsStore {
         if (this.#targetTab !== null) {
           const tab = tabs.find((candidate) => candidate.tabId === this.#targetTab);
           if (tab === undefined) {
-            // The tab we were inspecting left: fall back to this tab's own caches.
+            // The tab we were inspecting left: fall back to this tab's own caches. The
+            // departed tab's view is dropped outright — with no local caches there is no
+            // follow-up refresh, so a stale snapshot/rows/actions would otherwise render
+            // under this tab's chrome forever.
             this.#targetTab = null;
             this.#remoteFor = null;
-            this.#emit({ tabs, hiddenTabs: hidden, targetTab: null });
+            this.#emit({
+              tabs,
+              hiddenTabs: hidden,
+              targetTab: null,
+              snapshot: null,
+              rows: [],
+              nextCursor: null,
+              actions: null,
+              loading: false,
+            });
             if (this.#entries.size > 0) void this.refresh();
             return;
           }

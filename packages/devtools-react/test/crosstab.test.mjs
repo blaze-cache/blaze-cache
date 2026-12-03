@@ -204,7 +204,43 @@ describe('cross-tab store aggregation', () => {
     assert.equal(listener.getState().targetTab, null, 'a departed tab cannot stay selected');
     assert.equal(listener.getState().tabs.length, 0);
 
+    // With no local caches to fall back to there is no follow-up refresh, so the departed
+    // tab's view must be dropped outright — not linger as snapshot/rows/actions.
+    const left = listener.getState();
+    assert.equal(left.snapshot, null, 'the departed tab snapshot does not survive the leave');
+    assert.deepEqual(left.rows, [], 'the departed tab rows do not survive the leave');
+    assert.equal(left.actions, null, 'the departed tab actions do not survive the leave');
+    assert.equal(left.nextCursor, null, 'the departed tab cursor does not survive the leave');
+
     listener.release();
     overflow.release();
+  });
+
+  it('broadcasts a bounded entries-bearing snapshot to remote tabs for scan-backed caches', async () => {
+    const bus = makeChannelFactory();
+    const a = store(bus);
+    const b = store(bus);
+
+    const cacheA = fakeCache();
+    cacheA.set('user:1', { name: 'ada' });
+    cacheA.persistence.scan = async () => ({
+      rows: [{ key: 'user:1', ttlMs: null, tags: [] }],
+      nextCursor: null,
+      truncated: { entries: false, bytes: false },
+    });
+    a.attach(cacheA, { label: 'primary' });
+    await delay(10);
+
+    const heard = b.getState().tabs;
+    assert.equal(heard.length, 1);
+    assert.equal(
+      heard[0].snapshot.payload.entries.length,
+      1,
+      'the broadcast carries bounded entries',
+    );
+    assert.equal(heard[0].snapshot.payload.entries[0].key, 'user:1');
+
+    a.release();
+    b.release();
   });
 });
