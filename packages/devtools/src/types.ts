@@ -138,7 +138,7 @@ export interface DevtoolsEvent {
 /** Options for {@link attach}. */
 export interface AttachOptions {
   label?: string;
-  /** Overrides the default-on redaction patterns from `@blaze-cache/core/shared`. */
+  /** Extends the default-on redaction patterns from `@blaze-cache/core/shared`; the built-in deny-list always applies. */
   redactKeys?: readonly RegExp[];
   /** Default `summary`. `full` is an explicit opt-in and returns clones, never live refs. */
   valueMode?: DevtoolsValueMode;

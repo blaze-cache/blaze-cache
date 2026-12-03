@@ -1,6 +1,6 @@
 /** Registry and lifecycle for devtools attachments. */
 import type { CacheEvent } from '@blaze-cache/core';
-import { REDACT_KEY_PATTERNS } from '@blaze-cache/core/shared';
+import { REDACT_KEY_PATTERNS, redactKey } from '@blaze-cache/core/shared';
 
 import { EventFeed } from './feed.js';
 import { createActions } from './actions.js';
@@ -52,6 +52,17 @@ function samePatterns(a: readonly RegExp[], b: readonly RegExp[]): boolean {
   return true;
 }
 
+/**
+ * The effective redaction list for an attach: the frozen defaults **plus** any extras the
+ * caller supplied. The deny-list is extend-only — `attach({ redactKeys })` can add
+ * patterns but can never remove a built-in one (the threat model's §3 contract).
+ */
+function effectivePatterns(extra?: readonly RegExp[]): readonly RegExp[] {
+  return extra === undefined || extra.length === 0
+    ? REDACT_KEY_PATTERNS
+    : [...REDACT_KEY_PATTERNS, ...extra];
+}
+
 function isCache(value: unknown): value is DevtoolsCacheLike {
   return (
     value !== null &&
@@ -68,6 +79,8 @@ class Handle implements DevtoolsHandle {
   readonly #ref: WeakRef<DevtoolsCacheLike>;
   readonly #feed: EventFeed;
   readonly #options: AttachOptions;
+  /** Effective redaction list: frozen defaults plus the caller's extras (extend-only). */
+  readonly #redactKeys: readonly RegExp[];
   readonly #listener: (event: CacheEvent) => void;
   /** The bus-provided unsub — held only when the cache exposes no `off()`. */
   #unsub: (() => void) | null;
@@ -78,6 +91,7 @@ class Handle implements DevtoolsHandle {
     this.clientId = makeId('client');
     this.label = options.label;
     this.#options = options;
+    this.#redactKeys = effectivePatterns(options.redactKeys);
     this.#ref = new WeakRef(cache);
     this.#feed = new EventFeed(this.clientId, options.maxEvents ?? DEFAULT_MAX_EVENTS);
     // The only listener devtools ever registers. Its closure captures *this handle*, not
@@ -119,7 +133,7 @@ class Handle implements DevtoolsHandle {
     }
     if (
       next.redactKeys !== undefined &&
-      !samePatterns(next.redactKeys, current.redactKeys ?? REDACT_KEY_PATTERNS)
+      !samePatterns(effectivePatterns(next.redactKeys), this.#redactKeys)
     ) {
       return true;
     }
@@ -127,7 +141,13 @@ class Handle implements DevtoolsHandle {
   }
 
   #deliver(type: string, key?: string): void {
-    const event = this.#feed.push(type, key);
+    // The feed is a UI surface: keys go through the same effective redaction list the
+    // snapshots use, so a sensitive key reads `[redacted]` in the Events tab exactly as
+    // it does in the entries table (threat model §2).
+    const event = this.#feed.push(
+      type,
+      key === undefined ? undefined : redactKey(key, this.#redactKeys),
+    );
     for (const listener of [...globalListeners]) {
       try {
         listener(event);
@@ -147,7 +167,7 @@ class Handle implements DevtoolsHandle {
       cacheId: this.cacheId,
       clientId: this.clientId,
       label: this.label,
-      redactKeys: this.#options.redactKeys,
+      redactKeys: this.#redactKeys,
       valueMode: this.#options.valueMode,
     };
   }
