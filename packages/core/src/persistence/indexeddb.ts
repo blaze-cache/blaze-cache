@@ -977,6 +977,66 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
 
     scan,
 
+    async get(key: string): Promise<PersistedRecord | undefined> {
+      const ns = namespace;
+      const db = await open();
+      const id = idFor(ns, key);
+      return new Promise<PersistedRecord | undefined>((resolve, reject) => {
+        const tx = db.transaction([store, valuesStore], 'readonly');
+        let meta: Record<string, unknown> | undefined;
+        let value: unknown;
+        let hasValue = false;
+        const metaReq = tx.objectStore(store).get(id);
+        metaReq.onsuccess = () => {
+          const row: unknown = metaReq.result;
+          if (!isRecord(row)) return;
+          meta = row;
+          const valReq = tx.objectStore(valuesStore).get(id);
+          valReq.onsuccess = () => {
+            const vrow: unknown = valReq.result;
+            if (isRecord(vrow) && 'value' in vrow) {
+              value = vrow.value;
+              hasValue = true;
+            } else if ('value' in row) {
+              value = row.value;
+              hasValue = true;
+            }
+          };
+          valReq.onerror = () =>
+            reject(valReq.error ?? new Error('blaze-cache: failed to read IndexedDB'));
+        };
+        metaReq.onerror = () =>
+          reject(metaReq.error ?? new Error('blaze-cache: failed to read IndexedDB'));
+        tx.oncomplete = () => {
+          if (!meta) {
+            resolve(undefined);
+            return;
+          }
+          if (!hasValue) {
+            // Legacy inline value
+            if ('value' in meta) {
+              hasValue = true;
+              value = meta.value;
+            }
+          }
+          if (!hasValue) {
+            resolve(undefined);
+            return;
+          }
+          const ttlMs = typeof meta.ttlMs === 'number' ? meta.ttlMs : null;
+          const storedAt = typeof meta.storedAt === 'number' ? meta.storedAt : 0;
+          const tags = Array.isArray(meta.tags)
+            ? (meta.tags.filter((t) => typeof t === 'string') as string[])
+            : [];
+          resolve({ key, value, tags, ttlMs, storedAt });
+        };
+        tx.onerror = () =>
+          reject(tx.error ?? new Error('blaze-cache: IndexedDB transaction failed'));
+        tx.onabort = () =>
+          reject(tx.error ?? new Error('blaze-cache: IndexedDB transaction aborted'));
+      });
+    },
+
     async close(): Promise<void> {
       if (!opening) return;
       // Closing is best-effort: a failed connection must not break disposal.
