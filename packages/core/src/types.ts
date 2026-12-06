@@ -12,6 +12,13 @@ export interface SetOptions {
   ttlMs?: number;
   /** Tag names, used for bulk removal through `invalidateTags`. */
   tags?: readonly string[];
+  /**
+   * Approximate byte size of `value`, used by tiered mode (`persistence.tiered`) to
+   * enforce `maxBytes`. JS object sizes are not observable, so opaque/externref values
+   * that need byte budgeting require an explicit hint; when omitted the cache falls back
+   * to a cheap best-effort estimate (which may be `0` for opaque values).
+   */
+  sizeHint?: number;
 }
 
 /**

@@ -159,6 +159,11 @@ export interface CachePersistence {
    */
   scan?(filter: ScanFilter, options: ScanPageOptions): Promise<ScanPage>;
   /**
+   * Reads a single persisted record by key. Optional; used by tiered `getAsync()` to load
+   * a value on demand without scanning the whole namespace.
+   */
+  get?(key: string): Promise<PersistedRecord | undefined>;
+  /**
    * Applies a whole flush — `clear` + `save` + `remove` — as **one unit of work**.
    *
    * Optional. When present the cache hands the entire batch over instead of calling
@@ -297,9 +302,14 @@ export interface PersistenceControl {
    *
    * Present only when `CachePersistence.scan` exists — a getter on the control object, so
    * a custom adapter without it keeps working and consumers can feature-detect cleanly.
-   * Devtools uses it for the entry table; Stage 4's `queryAsync()` will delegate here too.
+   * Devtools uses it for the entry table; `queryAsync()` delegates here too.
    */
   scan?: (filter: ScanFilter, options: ScanPageOptions) => Promise<ScanPage>;
+  /**
+   * Reads a single persisted record by key, when the adapter supports point lookups.
+   * Present only when `CachePersistence.get` exists. Used by tiered `getAsync()`.
+   */
+  get?: (key: string) => Promise<PersistedRecord | undefined>;
   /**
    * Rotates the persistence generation — call this on logout/login.
    *
@@ -424,4 +434,18 @@ export interface PersistenceOptions extends IndexedDbOptions {
    * up for it. An observer that throws is isolated (logged, never propagated).
    */
   onActivity?: (activity: PersistenceActivity) => void;
+  /**
+   * Opt in to tiered offline storage (0.5.0-beta.4): IndexedDB is the source of truth and
+   * the in-memory cache is a bounded working set. Hydration loads metadata only; values
+   * are fetched on demand via `cache.getAsync()` / `cache.queryAsync()`. `get()` and
+   * `query()` stay synchronous and memory-only. Off by default.
+   */
+  tiered?: boolean;
+  /**
+   * Approximate byte budget for values kept in the in-memory working set when `tiered` is
+   * on. When exceeded, the cache flushes dirty entries and evicts from memory (never
+   * losing data). JS object sizes are not observable — pass `sizeHint` on `set()` for
+   * opaque values; otherwise a best-effort estimate is used (and may be `0`).
+   */
+  maxBytes?: number;
 }
