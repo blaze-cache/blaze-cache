@@ -20,6 +20,8 @@ import type {
   QueryKeysResult as QueryKeysPage,
   QueryOptions,
   QueryResult,
+  QueryTagFilter,
+  QueryTtlRange,
   QueryValueRow,
 } from './query.js';
 import { assertQueryOptions, estimateValueBytes } from './query.js';
@@ -41,6 +43,7 @@ import type {
   PersistenceWriteMode,
   ScanFilter,
   ScanPageOptions,
+  ScanRow,
 } from './persistence/types.js';
 
 /** Entries held when `capacity` is not given. */
@@ -62,6 +65,44 @@ const MAX_FAILED_FLUSHES = 3;
  * a fresh `[]` per `set`. Never mutated.
  */
 const NO_TAGS: string[] = [];
+
+/**
+ * `true` when `tags` satisfies an any/all/none filter. Empty lists carry no constraint,
+ * matching the wasm core's reading of the same filter.
+ */
+function matchesTags(tags: readonly string[], filter?: QueryTagFilter): boolean {
+  if (!filter) return true;
+  const any = filter.any ?? [];
+  const all = filter.all ?? [];
+  const none = filter.none ?? [];
+  if (any.length > 0 && !any.some((tag) => tags.includes(tag))) return false;
+  if (all.length > 0 && !all.every((tag) => tags.includes(tag))) return false;
+  if (none.length > 0 && none.some((tag) => tags.includes(tag))) return false;
+  return true;
+}
+
+/**
+ * `true` when a storage error means the quota is exhausted (the standard name, plus
+ * Firefox's legacy one). Such a failure is permanent for this session: retrying the same
+ * write cannot succeed and evicting memory would only lose the last copy.
+ */
+function isQuotaError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED';
+}
+
+/**
+ * `true` when a remaining TTL falls inside `range`. A permanent entry has infinite
+ * remaining TTL: kept by a lower bound alone, excluded by any upper bound.
+ */
+function matchesTtlRange(ttlMs: number | null, range?: QueryTtlRange): boolean {
+  if (!range) return true;
+  if (ttlMs === null) return range.max === undefined;
+  if (range.min !== undefined && ttlMs < range.min) return false;
+  if (range.max !== undefined && ttlMs > range.max) return false;
+  return true;
+}
 
 /**
  * Reads one persistence option that exists under a new name **and** a legacy alias
@@ -473,9 +514,24 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     if (!this.#tiered || !this.#persist || this.#disposed) {
       return this.get(key); // normal miss (records miss/events)
     }
+    const loaded = await this.#loadKey(key);
+    // Still resident? Record the hit like get() would. If a tiny `maxBytes` budget
+    // already shed it again, hand back what was loaded without inventing a miss.
+    if (loaded !== undefined && this.has(key)) return this.get(key);
+    return loaded ?? this.get(key);
+  }
+
+  /**
+   * Admits `key` into the working set from the newest available source (a queued write
+   * first, then storage) **without** touching hit/miss statistics or SIEVE state.
+   * Returns the value when one was found, `undefined` otherwise.
+   */
+  async #loadKey(key: string): Promise<V | undefined> {
+    const live = this.#entryFor(key);
+    if (live !== undefined) return live.value;
     // A queued delete (or a pending full clear) is an intent to remove: never let the
     // still-stored copy back into memory.
-    if (this.#clearAll || this.#deleted.has(key)) return this.get(key);
+    if (this.#clearAll || this.#deleted.has(key)) return undefined;
     // A newer value may already be queued while the key is not resident (capacity
     // eviction): adopt that record instead of the older row still on disk.
     const queued = this.#pendingWrites.get(key);
@@ -484,44 +540,36 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         queued.ttlMs === null ? null : queued.ttlMs - (Date.now() - queued.storedAt);
       if (remaining !== null && remaining <= 0) {
         this.#queueDiskDelete(key);
-        return this.get(key);
+        return undefined;
       }
-      this.#admitRecord(
-        key,
-        queued.value as V,
-        remaining,
-        queued.tags,
-        (queued as PersistedRecord & { size?: number }).size,
-      );
-      return this.get(key);
+      this.#admitRecord(key, queued.value as V, remaining, queued.tags, queued.size);
+      return queued.value as V;
     }
 
     const epoch = this.#epoch;
     const rec = await this.#loadPersistedRecord(key);
     // The session changed under the read (rotate): the row belongs to a generation
     // that no longer exists. Mutations that landed while waiting win over the read.
-    if (epoch !== this.#epoch) return this.get(key);
-    if (this.#clearAll || this.#deleted.has(key) || this.#dirty.has(key)) return this.get(key);
-    if (!rec) return this.get(key);
+    if (epoch !== this.#epoch) return undefined;
+    if (this.#clearAll || this.#deleted.has(key) || this.#dirty.has(key)) return undefined;
+    if (!rec) return undefined;
     // A tag invalidated in memory but not yet swept from storage is equally gone.
     if (rec.tags.some((tag) => this.#pendingInvalidatedTags.has(tag))) {
       this.#queueDiskDelete(key);
-      return this.get(key);
+      return undefined;
     }
-    const now = Date.now();
-    const remaining = rec.ttlMs === null ? null : rec.ttlMs - (now - rec.storedAt);
+    const remaining = rec.ttlMs === null ? null : rec.ttlMs - (Date.now() - rec.storedAt);
     if (remaining !== null && remaining <= 0) {
+      if (this.#restoreExpired) {
+        // Same opt-in as hydrate: the original window, restarted from now.
+        this.#admitRecord(key, rec.value as V, rec.ttlMs, rec.tags, rec.size);
+        return rec.value as V;
+      }
       this.#queueDiskDelete(key);
-      return this.get(key);
+      return undefined;
     }
-    this.#admitRecord(
-      key,
-      rec.value as V,
-      remaining,
-      rec.tags,
-      (rec as PersistedRecord & { size?: number }).size,
-    );
-    return this.get(key);
+    this.#admitRecord(key, rec.value as V, remaining, rec.tags, rec.size);
+    return rec.value as V;
   }
 
   /**
@@ -789,7 +837,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
 
   /**
    * Async, disk-backed query for tiered mode. Delegates to the persistence adapter's
-   * `scan()` (metadata only) and optionally loads values lazily per page via `getAsync()`.
+   * `scan()` (metadata only) and optionally loads values lazily per page through the
+   * same working-set path as `getAsync()` without touching hit/miss statistics or SIEVE.
+   *
+   * Queued writes are flushed first, so the page never reports stale metadata. Rows that
+   * are expired, pending deletion/invalidation or outside the requested filter are never
+   * returned, and a cursor is always re-anchored on a row the caller actually received.
    */
   async queryAsync<V2 = V>(filter: QueryOptions): Promise<QueryResult<V2>> {
     assertQueryOptions(filter);
@@ -800,72 +853,100 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     // cannot report stale metadata (old tags/TTL) or rows already deleted in memory.
     await this.flush();
 
-    let rows: EntrySummary[];
-    let nextCursor: string | null;
-    let truncated = false;
+    const allow = filter.keys ? new Set(filter.keys) : null;
+    const wants = (row: EntrySummary): boolean =>
+      matchesTags(row.tags, filter.tags) &&
+      matchesTtlRange(row.ttlMs, filter.ttlRange) &&
+      (row.ttlMs === null || row.ttlMs > 0) &&
+      !row.tags.some((tag) => this.#pendingInvalidatedTags.has(tag)) &&
+      (allow === null || allow.has(row.key)) &&
+      (filter.where === undefined || filter.where(row));
+
+    const rows: EntrySummary[] = [];
+    let total: number | undefined;
+    let cursor: string | undefined = filter.cursor;
 
     if (typeof persist.scan === 'function') {
-      const page = await persist.scan(
-        { prefix: filter.prefix, tags: filter.tags, ttlRange: filter.ttlRange },
-        { limit: filter.limit, cursor: filter.cursor },
-      );
-      rows = page.rows.map((row) => ({
+      const scan = persist.scan.bind(persist);
+      const adapterFilter: ScanFilter = {
+        prefix: filter.prefix,
+        tags: filter.tags,
+        ttlRange: filter.ttlRange,
+      };
+      const normalise = (row: ScanRow, now: number): EntrySummary => ({
         key: row.key,
-        ttlMs: row.ttlMs,
+        ttlMs: row.expiresAt === null ? null : row.expiresAt - now,
         tags: row.tags,
         ...(row.size !== undefined ? { size: row.size } : {}),
-      }));
-      nextCursor = page.nextCursor;
-      truncated = page.truncated;
-    } else {
-      const all = await persist.load();
-      const now = Date.now();
-      rows = all
-        .filter((r) => typeof r.key === 'string')
-        .filter((r) => (filter.prefix ? r.key.startsWith(filter.prefix) : true))
-        .map((r) => {
-          const ttlMs = r.ttlMs === null ? null : r.ttlMs - (now - r.storedAt);
-          return { key: r.key, ttlMs, tags: r.tags ?? [], size: estimateValueBytes(r.value) };
-        })
-        .filter((r) => (r.ttlMs === null ? true : r.ttlMs > 0));
-      if (filter.cursor) rows = rows.filter((r) => r.key > (filter.cursor as string));
-      rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      if (rows.length > filter.limit) {
-        truncated = true;
-        rows = rows.slice(0, filter.limit);
-        nextCursor = rows[rows.length - 1]?.key ?? null;
-      } else {
-        nextCursor = null;
+      });
+
+      // `withTotal` is a separate pass over all metadata, exactly like the sync query().
+      if (filter.withTotal) {
+        total = 0;
+        let countCursor: string | undefined;
+        do {
+          const page = await scan(adapterFilter, { limit: 500, cursor: countCursor });
+          const now = Date.now();
+          for (const raw of page.rows) if (wants(normalise(raw, now))) total += 1;
+          countCursor = page.nextCursor ?? undefined;
+        } while (countCursor !== undefined);
       }
+
+      // Collect one match beyond `limit` so a returned cursor always has more behind it.
+      let exhausted = false;
+      while (!exhausted && rows.length <= filter.limit) {
+        const page = await scan(adapterFilter, {
+          limit: Math.max(1, filter.limit - rows.length + 1),
+          cursor,
+        });
+        const now = Date.now();
+        for (const raw of page.rows) {
+          const row = normalise(raw, now);
+          if (wants(row)) rows.push(row);
+        }
+        cursor = page.nextCursor ?? undefined;
+        if (cursor === undefined) exhausted = true;
+      }
+    } else {
+      // Custom adapter without scan(): load and filter in memory, but apply the full
+      // contract (tags, TTL window, expiry, keys, where) instead of only the prefix.
+      const now = Date.now();
+      const matched = (await persist.load())
+        .filter((record) => typeof record.key === 'string')
+        .map((record) => ({
+          key: record.key,
+          ttlMs: record.ttlMs === null ? null : record.ttlMs - (now - record.storedAt),
+          tags: record.tags ?? [],
+          size: record.size ?? estimateValueBytes(record.value),
+        }))
+        .filter(wants)
+        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      if (filter.withTotal) total = matched.length;
+      rows.push(...(cursor === undefined ? matched : matched.filter((row) => row.key > cursor!)));
     }
 
-    // Rows carrying a tag invalidated in memory but not swept from storage yet are gone
-    // from the caller's point of view.
-    if (this.#pendingInvalidatedTags.size > 0) {
-      rows = rows.filter((row) => !row.tags.some((tag) => this.#pendingInvalidatedTags.has(tag)));
-    }
-    if (filter.keys) {
-      const allow = new Set(filter.keys);
-      rows = rows.filter((r) => allow.has(r.key));
-    }
-    if (filter.where) rows = rows.filter((r) => filter.where!(r));
+    let truncated = false;
+    // One look-ahead row proves whether a next page exists; drop it from the result.
+    const more = rows.length > filter.limit;
+    if (more) rows.length = filter.limit;
+    let nextCursor: string | null = more && rows.length > 0 ? rows[rows.length - 1]!.key : null;
 
     // `maxEntries` bounds the metadata page too, exactly like the sync query(); the
     // cursor is re-anchored on the last returned row so the cut rows stay reachable.
     if (filter.maxEntries !== undefined && filter.maxEntries < rows.length) {
-      rows = rows.slice(0, filter.maxEntries);
+      rows.length = filter.maxEntries;
       truncated = true;
       nextCursor = rows[rows.length - 1]!.key;
     }
 
     if (!filter.includeValues) {
-      return { items: rows, nextCursor, ...(truncated ? { truncated: true } : {}) };
+      return { items: rows, nextCursor, total, ...(truncated ? { truncated: true } : {}) };
     }
 
     const items: QueryValueRow<V2>[] = [];
     let bytes = 0;
     for (const row of rows) {
-      const value = await this.getAsync(row.key);
+      const value = await this.#loadKey(row.key);
       if (value === undefined) continue;
       const size = row.size ?? estimateValueBytes(value);
       if (filter.maxValueBytes !== undefined && bytes + size > filter.maxValueBytes) {
@@ -877,7 +958,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       bytes += size;
       items.push({ ...row, value: value as unknown as V2, size });
     }
-    return { items, nextCursor, ...(truncated ? { truncated: true } : {}) };
+    return { items, nextCursor, total, ...(truncated ? { truncated: true } : {}) };
   }
 
   /** Key-only form of {@link BlazeCache.query}, with the same cursor semantics. */
@@ -1017,8 +1098,9 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     } else {
       this.#wasm.set(key, value, ttlMs, tags);
     }
-    if (this.#hasChangeConsumers) this.#notify({ type: 'set', key });
+    // Byte accounting must see this write before #notify buffers it for persistence.
     if (this.#tiered) this.#noteResident(key, value, options?.sizeHint);
+    if (this.#hasChangeConsumers) this.#notify({ type: 'set', key });
     // Capacity pressure is applied inside the wasm call: entries it dropped surface here.
     if (this.#dropTracking) this.#drainDrops();
     if (this.#tiered)
@@ -1088,14 +1170,14 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       this.#wasm.setMany(keys, values as unknown as any[], ttlMs, tagsFlat, tagOffsets);
     }
 
-    if (this.#hasChangeConsumers) {
-      for (let i = 0; i < n; i += 1) this.#notify({ type: 'set', key: entries[i]!.key });
-    }
     if (this.#tiered) {
       for (let i = 0; i < n; i += 1) {
         const e = entries[i]!;
         this.#noteResident(e.key, e.value, e.options?.sizeHint);
       }
+    }
+    if (this.#hasChangeConsumers) {
+      for (let i = 0; i < n; i += 1) this.#notify({ type: 'set', key: entries[i]!.key });
     }
     // One sweep can span the whole batch — drain once, after every write landed.
     if (this.#dropTracking) this.#drainDrops();
@@ -2078,9 +2160,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     // requeued work included.
     const clearAll = this.#clearAll;
     const deleted = [...this.#deleted];
-    const dirty = [...this.#dirty].filter((key) => !this.#deleted.has(key));
+    const queued = [...this.#dirty].filter((key) => !this.#deleted.has(key));
+    // Claim at most `maxRecords`: the rest stay queued for the next pass instead of
+    // being dropped (and leaking their buffered record) on the floor.
+    const dirty = queued.slice(-this.#maxRecords);
     this.#clearAll = false;
-    this.#dirty.clear();
+    for (const key of dirty) this.#dirty.delete(key);
     this.#deleted.clear();
 
     this.#activity({
@@ -2116,7 +2201,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       }
 
       const records: PersistedRecord[] = [];
-      for (const key of dirty.slice(-this.#maxRecords)) {
+      for (const key of dirty) {
         const pending = this.#pendingWrites.get(key);
         if (pending) {
           records.push(pending);
@@ -2167,6 +2252,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         records: records.length,
         durationMs: Date.now() - startedAt,
       });
+      // More records than one pass may write were left queued: keep draining.
+      if (queued.length > dirty.length) this.#scheduleFlush();
     } catch (error) {
       // The session changed while the adapter was failing: the error belongs to a
       // generation that no longer exists, and so does the work it was doing. Drop both —
@@ -2177,6 +2264,14 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // Recorded for `stats()`/`onActivity`; the rejection below still reaches whoever
       // awaited this flush (background passes route it to `onError` in their `catch`).
       this.#recordError('flush', error);
+
+      // Storage is full: retrying cannot help and shedding the working set would destroy
+      // the only remaining copy. Fall back to a plain memory cache, like a startup
+      // attach failure does.
+      if (isQuotaError(error)) {
+        this.#degradeStorage();
+        throw error;
+      }
 
       // Hand back exactly what this pass claimed. Concurrent work that landed during the
       // awaits is kept as-is, and the two queues stay disjoint — a key the runner may have
@@ -2196,6 +2291,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         const strikes = (this.#failedFlushes.get(key) ?? 0) + 1;
         if (strikes >= MAX_FAILED_FLUSHES) {
           this.#failedFlushes.delete(key);
+          this.#pendingWrites.delete(key); // give up the buffered copy with the queue slot
           console.warn(
             `[blaze-cache] dropping "${key}" from persistence after ${strikes} failed flushes — the entry stays in memory only.`,
             error,
@@ -2222,6 +2318,33 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   #abortPass(generation: string): void {
     this.#statAborted += 1;
     this.#activity({ type: 'flush-abort', generation });
+  }
+
+  /**
+   * Storage became unusable mid-life (quota exhausted). Keeps every value in memory and
+   * detaches the adapter: the same memory-only state a failed startup attach produces,
+   * with tiered eviction switched off so nothing unbacked is ever shed.
+   */
+  #degradeStorage(): void {
+    const adapter = this.#persist;
+    this.#persist = null;
+    this.#tiered = false;
+    this.#maxBytes = Number.POSITIVE_INFINITY;
+    this.#dirty.clear();
+    this.#deleted.clear();
+    this.#clearAll = false;
+    this.#pendingWrites.clear();
+    this.#failedFlushes.clear();
+    if (this.#timer !== null) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
+    try {
+      void Promise.resolve(adapter?.close?.()).catch(() => {});
+    } catch {
+      // Closing is best-effort.
+    }
+    console.warn('[blaze-cache] storage is full — continuing memory-only.');
   }
 
   // ------------------------------------------------------- persistence control
@@ -2543,9 +2666,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       tags: entry.tags,
       ttlMs: entry.ttlMs,
       storedAt: Date.now(),
-      // size is kept out of PersistedRecord type but harmless; adapter uses estimate.
       ...(size > 0 ? { size } : {}),
-    } as PersistedRecord & { size?: number });
+    });
   }
 
   /** Full entry with the value from the right store — used by `entry()` and persistence. */
@@ -2617,15 +2739,21 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   }
 
   async #enforceMaxBytes(): Promise<void> {
-    if (!this.#tiered || !Number.isFinite(this.#maxBytes)) return;
+    if (!this.#tiered || !Number.isFinite(this.#maxBytes) || this.#disposed) return;
     if (this.#bytes <= this.#maxBytes) return;
     // Ensure dirty values are durable before shrinking the working set.
     if (this.#dirty.size > 0) await this.flush().catch(() => {});
+    if (this.#disposed || this.#bytes <= this.#maxBytes) return;
     for (const key of this.keys()) {
       if (this.#bytes <= this.#maxBytes) break;
-      if (this.#dirty.has(key)) continue;
-      this.#deleteLocal(key);
-      this.#forgetResident(key);
+      // Never shed a value whose only copy is a queued write.
+      if (this.#dirty.has(key) || this.#pendingWrites.has(key)) continue;
+      const value = this.#entryFor(key)?.value;
+      if (!this.#deleteLocal(key)) continue; // also releases its byte accounting
+      // The value stays on disk; report the memory-side eviction like the core does.
+      if (this.#events.hears('evict')) {
+        this.#events.emit('evict', { type: 'evict', key, value: value as V });
+      }
     }
   }
 
