@@ -553,7 +553,9 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
    *
    * `IDBKeyRange.bound(start, start + '\uffff')` is the prefix scan the composite key is
    * built for (keys without U+FFFF at the boundary — i.e. all of them — sort inside it).
-   * Returns `null` when the resume anchor sits past the range: an already-finished page.
+   * `resume` is the cache key of the previous page's last row (the opaque `nextCursor`),
+   * turned into its composite primary key here so callers never see the internal
+   * `ns\0key` encoding. Returns `null` when the anchor sits past the range.
    */
   const primaryRange = (
     ns: string,
@@ -564,8 +566,9 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
     const end = `${start}\uffff`;
     let lower = start;
     let lowerOpen = false;
-    if (resume !== undefined && resume >= start) {
-      lower = resume; // exclusive: the anchor itself was the last row returned
+    const resumeId = resume === undefined ? undefined : idFor(ns, resume);
+    if (resumeId !== undefined && resumeId >= start) {
+      lower = resumeId; // exclusive: the anchor itself was the last row returned
       lowerOpen = true;
     }
     if (lower > end) return null;
@@ -640,9 +643,10 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
     const anyTags = nonEmptyStrings(filter.tags?.any);
     const allTags = nonEmptyStrings(filter.tags?.all);
     const indexedDriver = anyTags.length > 0 || allTags.length > 0;
-    const skipBefore = indexedDriver ? resume : undefined; // store driver seeks instead
+    const resumeId = resume === undefined ? undefined : idFor(ns, resume);
+    const skipBefore = indexedDriver ? resumeId : undefined; // store driver seeks instead
     const rows: ScanRow[] = [];
-    let lastId = '';
+    let lastKey = '';
     let more = false;
 
     const visit = (cursor: IDBCursorWithValue): boolean => {
@@ -654,8 +658,9 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
         more = true; // the look-ahead: one match beyond the page proves a next page
         return false;
       }
-      rows.push(toScanRow(row));
-      lastId = primaryKey;
+      const scanRow = toScanRow(row);
+      rows.push(scanRow);
+      lastKey = scanRow.key;
       return true;
     };
 
@@ -675,7 +680,7 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
       if (range !== null) await walk(entries.openCursor(range), visit);
     }
 
-    return { rows, nextCursor: more ? lastId : null, truncated: more };
+    return { rows, nextCursor: more ? lastKey : null, truncated: more };
   };
 
   /**
