@@ -329,6 +329,16 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   readonly #control: PersistenceControl;
   /** Whether the opt-in query indexes were built. Never changes during the cache's life. */
   readonly #indexes: boolean;
+  /** Tiered mode: disk is source of truth, memory is a bounded working set. */
+  #tiered = false;
+  /** Byte budget for in-memory values when tiered (Infinity = no cap). */
+  #maxBytes = Number.POSITIVE_INFINITY;
+  /** Approximate bytes of values currently resident in memory (tiered only). */
+  #bytes = 0;
+  /** Per-key approximate bytes for resident values (tiered only). */
+  readonly #entryBytes = new Map<string, number>();
+  /** Buffered records for dirty keys so flush can survive memory eviction (tiered). */
+  readonly #pendingWrites = new Map<string, PersistedRecord>();
 
   private constructor(wasm: WasmCache, storage: 'wasm' | 'js' = 'wasm', indexes = false) {
     this.#wasm = wasm;
@@ -367,6 +377,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         if (scan === undefined) return undefined;
         return (filter: ScanFilter, options: ScanPageOptions) =>
           scan.call(adapter, filter, options);
+      },
+      get get() {
+        const adapter = self.#persist;
+        const get = adapter?.get;
+        if (get === undefined) return undefined;
+        return (key: string) => get.call(adapter, key);
       },
     };
   }
@@ -439,6 +455,35 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     // The core may have reclaimed an expired entry during this very lookup.
     if (this.#dropTracking) this.#drainDrops();
     return value;
+  }
+
+  /**
+   * Async lookup for tiered mode. Returns the in-memory value when present; otherwise
+   * loads from the persistence adapter, admits it into the bounded working set, and
+   * returns it. `get()` stays synchronous and memory-only.
+   */
+  async getAsync(key: string): Promise<V | undefined> {
+    if (this.has(key)) return this.get(key);
+    if (!this.#tiered || !this.#persist || this.#disposed) {
+      return this.get(key); // normal miss (records miss/events)
+    }
+    const rec = await this.#loadPersistedRecord(key);
+    if (!rec) return this.get(key);
+    const now = Date.now();
+    const remaining = rec.ttlMs === null ? null : rec.ttlMs - (now - rec.storedAt);
+    if (remaining !== null && remaining <= 0) {
+      void this.#persist.remove([key]).catch(() => {});
+      return this.get(key);
+    }
+    await this.flush().catch(() => {}); // flush dirty keys before admitting (tiered safety)
+    this.#admitRecord(
+      key,
+      rec.value as V,
+      remaining,
+      rec.tags,
+      (rec as PersistedRecord & { size?: number }).size,
+    );
+    return this.get(key);
   }
 
   /**
@@ -613,6 +658,11 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
    */
   query<V2 = V>(filter: QueryOptions): QueryResult<V2> {
     assertQueryOptions(filter);
+    if (this.#tiered) {
+      console.warn(
+        '[blaze-cache] query() is memory-only in tiered mode; results may be partial while disk holds more. Use queryAsync() for disk-backed queries.',
+      );
+    }
     if (!this.#indexes && !filter.fullScan) {
       throw new Error(
         '[blaze-cache] query() requires createCache({ indexes: true }) (or an explicit fullScan: true).',
@@ -686,6 +736,84 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       if (items.length > 0) nextCursor = items[items.length - 1]!.key;
     }
     return { items, nextCursor, total, ...(truncated ? { truncated: true } : {}) };
+  }
+
+  /**
+   * Async, disk-backed query for tiered mode. Delegates to the persistence adapter's
+   * `scan()` (metadata only) and optionally loads values lazily per page via `getAsync()`.
+   */
+  async queryAsync<V2 = V>(filter: QueryOptions): Promise<QueryResult<V2>> {
+    assertQueryOptions(filter);
+    const persist = this.#persist;
+    if (!persist || this.#disposed) return this.query<V2>(filter);
+
+    let rows: EntrySummary[];
+    let nextCursor: string | null;
+    let truncated = false;
+
+    if (typeof persist.scan === 'function') {
+      const page = await persist.scan(
+        { prefix: filter.prefix, tags: filter.tags, ttlRange: filter.ttlRange },
+        { limit: filter.limit, cursor: filter.cursor },
+      );
+      rows = page.rows.map((row) => ({
+        key: row.key,
+        ttlMs: row.ttlMs,
+        tags: row.tags,
+        ...(row.size !== undefined ? { size: row.size } : {}),
+      }));
+      nextCursor = page.nextCursor;
+      truncated = page.truncated;
+    } else {
+      const all = await persist.load();
+      const now = Date.now();
+      rows = all
+        .filter((r) => typeof r.key === 'string')
+        .filter((r) => (filter.prefix ? r.key.startsWith(filter.prefix) : true))
+        .map((r) => {
+          const ttlMs = r.ttlMs === null ? null : r.ttlMs - (now - r.storedAt);
+          return { key: r.key, ttlMs, tags: r.tags ?? [], size: estimateValueBytes(r.value) };
+        })
+        .filter((r) => (r.ttlMs === null ? true : r.ttlMs > 0));
+      if (filter.cursor) rows = rows.filter((r) => r.key > (filter.cursor as string));
+      rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      if (rows.length > filter.limit) {
+        truncated = true;
+        rows = rows.slice(0, filter.limit);
+        nextCursor = rows[rows.length - 1]?.key ?? null;
+      } else {
+        nextCursor = null;
+      }
+    }
+
+    if (filter.keys) {
+      const allow = new Set(filter.keys);
+      rows = rows.filter((r) => allow.has(r.key));
+    }
+    if (filter.where) rows = rows.filter((r) => filter.where!(r));
+
+    if (!filter.includeValues) {
+      return { items: rows, nextCursor, ...(truncated ? { truncated: true } : {}) };
+    }
+
+    const items: QueryValueRow<V2>[] = [];
+    let bytes = 0;
+    for (const row of rows) {
+      const value = await this.getAsync(row.key);
+      if (value === undefined) continue;
+      const size = row.size ?? estimateValueBytes(value);
+      if (filter.maxValueBytes !== undefined && bytes + size > filter.maxValueBytes) {
+        truncated = true;
+        break;
+      }
+      bytes += size;
+      items.push({ ...row, value: value as unknown as V2, size });
+      if (filter.maxEntries !== undefined && items.length >= filter.maxEntries) {
+        truncated = true;
+        break;
+      }
+    }
+    return { items, nextCursor, ...(truncated ? { truncated: true } : {}) };
   }
 
   /** Key-only form of {@link BlazeCache.query}, with the same cursor semantics. */
@@ -826,8 +954,13 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       this.#wasm.set(key, value, ttlMs, tags);
     }
     if (this.#hasChangeConsumers) this.#notify({ type: 'set', key });
+    if (this.#tiered) this.#noteResident(key, value, options?.sizeHint);
     // Capacity pressure is applied inside the wasm call: entries it dropped surface here.
     if (this.#dropTracking) this.#drainDrops();
+    if (this.#tiered)
+      queueMicrotask(() => {
+        void this.#enforceMaxBytes();
+      });
   }
 
   /**
@@ -894,8 +1027,18 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     if (this.#hasChangeConsumers) {
       for (let i = 0; i < n; i += 1) this.#notify({ type: 'set', key: entries[i]!.key });
     }
+    if (this.#tiered) {
+      for (let i = 0; i < n; i += 1) {
+        const e = entries[i]!;
+        this.#noteResident(e.key, e.value, e.options?.sizeHint);
+      }
+    }
     // One sweep can span the whole batch — drain once, after every write landed.
     if (this.#dropTracking) this.#drainDrops();
+    if (this.#tiered)
+      queueMicrotask(() => {
+        void this.#enforceMaxBytes();
+      });
   }
 
   // ------------------------------------------------------------- binary value mode (opt-in)
@@ -1061,6 +1204,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       this.#ids.clear();
       this.#values.clear();
     }
+    this.#bytes = 0;
+    this.#entryBytes.clear();
     if (this.#hasChangeConsumers) this.#notify({ type: 'clear' });
   }
 
@@ -1380,7 +1525,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         '[blaze-cache] multiTab.channel must be a non-empty string without NUL.',
       );
     }
-    const strategy = spec.strategy ?? 'value';
+    // Tiered mode defaults to invalidation-only propagation (no payload floods / stale resurrects).
+    const strategy = spec.strategy ?? (this.#tiered ? 'invalidate' : 'value');
     if (strategy !== 'value' && strategy !== 'invalidate') {
       throw new TypeError(
         `[blaze-cache] multiTab.strategy must be "value" or "invalidate", got ${String(strategy)}.`,
@@ -1394,7 +1540,11 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       bridge: {
         applySet(key, value, ttlMs, tags) {
           self.#writeDirect(key, value as V, ttlMs, tags);
+          self.#noteResident(key, value as V, undefined);
           if (self.#hasChangeConsumers) self.#notify({ type: 'set', key }, false);
+          queueMicrotask(() => {
+            void self.#enforceMaxBytes();
+          });
         },
         applyDelete(key) {
           if (self.#deleteLocal(key) && self.#hasChangeConsumers) {
@@ -1406,6 +1556,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
           self.#ids.clear();
           self.#values.clear();
           self.#versions.clear();
+          self.#bytes = 0;
+          self.#entryBytes.clear();
           if (self.#hasChangeConsumers) self.#notify({ type: 'clear' }, false);
         },
         applyInvalidateTags(tags) {
@@ -1490,6 +1642,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     } else {
       removed = this.#wasm.delete(key);
     }
+    if (removed) this.#forgetResident(key);
     return removed;
   }
 
@@ -1531,6 +1684,13 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     // A custom adapter takes precedence; otherwise the built-in IndexedDB one — which
     // validates `namespace`/`generation` (no NUL characters) and throws from here, so a
     // bad isolation setup fails `create` loudly instead of misbehaving later.
+    const tiered = spec.tiered === true;
+    const maxBytes = spec.maxBytes;
+    if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes < 0)) {
+      throw new RangeError(
+        `[blaze-cache] persistence.maxBytes must be a finite number >= 0, got ${String(maxBytes)}.`,
+      );
+    }
     const adapter = spec.adapter ?? indexedDbPersistence(spec);
     this.#persist = adapter;
     this.#namespace = spec.namespace ?? 'default';
@@ -1541,6 +1701,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     this.#writeMode = writeMode;
     this.#onError = spec.onError;
     this.#onActivity = spec.onActivity;
+    this.#tiered = tiered;
+    this.#maxBytes = maxBytes ?? Number.POSITIVE_INFINITY;
 
     try {
       await this.#hydrate(adapter);
@@ -1589,6 +1751,54 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     const generation = this.#generation;
     const startedAt = Date.now();
     this.#activity({ type: 'hydrate-start', generation });
+
+    // Tiered mode: metadata-only hydrate. Values stay on disk and are loaded on demand by
+    // getAsync()/queryAsync(). This keeps memory bounded regardless of dataset size.
+    if (this.#tiered) {
+      let restored = 0;
+      let skipped = 0;
+      if (typeof adapter.scan === 'function') {
+        let cursor: string | undefined;
+        do {
+          const page = await adapter.scan({}, { limit: 500, cursor });
+          if (epoch !== this.#epoch) {
+            this.#statAborted += 1;
+            this.#activity({ type: 'hydrate-abort', generation });
+            return;
+          }
+          restored += page.rows.length;
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor !== undefined);
+      } else {
+        // Fallback: read records but do not insert values into memory.
+        const records = await adapter.load();
+        if (epoch !== this.#epoch) {
+          this.#statAborted += 1;
+          this.#activity({ type: 'hydrate-abort', generation });
+          return;
+        }
+        for (const record of records) {
+          if (typeof record?.key !== 'string') {
+            skipped += 1;
+            continue;
+          }
+          restored += 1;
+        }
+      }
+      this.#clearAll = false;
+      this.#statHydrates += 1;
+      this.#statRestored += restored;
+      this.#statSkipped += skipped;
+      this.#statLastHydrateAt = Date.now();
+      this.#activity({
+        type: 'hydrate-finish',
+        generation,
+        restored,
+        skipped,
+        durationMs: Date.now() - startedAt,
+      });
+      return;
+    }
 
     const records = await adapter.load();
     if (epoch !== this.#epoch) {
@@ -1755,7 +1965,10 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // after `clear()` (storage was just emptied) and for adapters without `keys()`.
       // It runs *before* the write: a row the upcoming `save` would add belongs to a live
       // key (that is why it is dirty), so it can never come back stale here.
-      if (!clearAll && typeof persist.keys === 'function') {
+      //
+      // Tiered mode exception: memory is a bounded working set, so "not in memory" is normal
+      // and must NOT delete the disk copy. Disk is the source of truth.
+      if (!clearAll && !this.#tiered && typeof persist.keys === 'function') {
         const persisted = await persist.keys();
         if (epoch !== this.#epoch) return this.#abortPass(generation);
         // Read the live set *after* the await, so a `set` landing mid-pass counts as live
@@ -1768,6 +1981,11 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
 
       const records: PersistedRecord[] = [];
       for (const key of dirty.slice(-this.#maxRecords)) {
+        const pending = this.#pendingWrites.get(key);
+        if (pending) {
+          records.push(pending);
+          continue;
+        }
         const entry = this.#entryFor(key);
         if (!entry) continue;
         records.push({
@@ -1800,6 +2018,10 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // The pass completed — every strike from earlier failures is forgiven (a temporary
       // quota pinch must not accumulate toward dropping a key).
       this.#failedFlushes.clear();
+      for (const record of records) {
+        if (!this.#dirty.has(record.key)) this.#pendingWrites.delete(record.key);
+      }
+      if (clearAll) this.#pendingWrites.clear();
       this.#statFlushes += 1;
       this.#statRecordsWritten += records.length;
       this.#statLastFlushAt = Date.now();
@@ -2126,14 +2348,17 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         case 'touch':
           this.#deleted.delete(change.key);
           this.#dirty.add(change.key);
+          if (this.#tiered) this.#stashPending(change.key);
           break;
         case 'delete':
           this.#dirty.delete(change.key);
           this.#deleted.add(change.key);
+          this.#pendingWrites.delete(change.key);
           break;
         case 'clear':
           this.#dirty.clear();
           this.#deleted.clear();
+          this.#pendingWrites.clear();
           this.#clearAll = true;
           break;
         case 'invalidate':
@@ -2141,6 +2366,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
           for (const key of change.keys) {
             this.#dirty.delete(key);
             this.#deleted.add(key);
+            this.#pendingWrites.delete(key);
           }
           break;
       }
@@ -2157,6 +2383,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   #forget(key: string, id: number): void {
     this.#values.delete(id);
     this.#ids.delete(key);
+    this.#forgetResident(key);
   }
 
   /** Same, for a batch of keys returned by wasm. */
@@ -2165,7 +2392,24 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       const id = this.#ids.get(key);
       if (id !== undefined) this.#values.delete(id);
       this.#ids.delete(key);
+      this.#forgetResident(key);
     }
+  }
+
+  /** Capture a dirty record so tiered flush doesn't depend on memory residency. */
+  #stashPending(key: string): void {
+    const entry = this.#entryFor(key);
+    if (!entry) return;
+    const size = this.#entryBytes.get(key) ?? estimateValueBytes(entry.value);
+    this.#pendingWrites.set(key, {
+      key,
+      value: entry.value,
+      tags: entry.tags,
+      ttlMs: entry.ttlMs,
+      storedAt: Date.now(),
+      // size is kept out of PersistedRecord type but harmless; adapter uses estimate.
+      ...(size > 0 ? { size } : {}),
+    } as PersistedRecord & { size?: number });
   }
 
   /** Full entry with the value from the right store — used by `entry()` and persistence. */
@@ -2195,6 +2439,60 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     }
   }
 
+  async #loadPersistedRecord(key: string): Promise<PersistedRecord | undefined> {
+    const persist = this.#persist;
+    if (!persist) return undefined;
+    if (typeof persist.get === 'function') return persist.get(key);
+    // Fallback for adapters without point-get: load all (small custom adapters).
+    const all = await persist.load();
+    return all.find((r) => r.key === key);
+  }
+
+  #noteResident(key: string, value: unknown, sizeHint?: number): void {
+    if (!this.#tiered) return;
+    const size =
+      typeof sizeHint === 'number' && Number.isFinite(sizeHint) && sizeHint >= 0
+        ? sizeHint
+        : estimateValueBytes(value);
+    const prev = this.#entryBytes.get(key) ?? 0;
+    this.#entryBytes.set(key, size);
+    this.#bytes += size - prev;
+  }
+
+  #forgetResident(key: string): void {
+    if (!this.#tiered) return;
+    const prev = this.#entryBytes.get(key) ?? 0;
+    this.#bytes = Math.max(0, this.#bytes - prev);
+    this.#entryBytes.delete(key);
+  }
+
+  #admitRecord(
+    key: string,
+    value: V,
+    ttlMs: number | null,
+    tags: readonly string[],
+    sizeHint?: number,
+  ): void {
+    this.#writeDirect(key, value, ttlMs, tags);
+    this.#noteResident(key, value, sizeHint);
+    queueMicrotask(() => {
+      void this.#enforceMaxBytes();
+    });
+  }
+
+  async #enforceMaxBytes(): Promise<void> {
+    if (!this.#tiered || !Number.isFinite(this.#maxBytes)) return;
+    if (this.#bytes <= this.#maxBytes) return;
+    // Ensure dirty values are durable before shrinking the working set.
+    if (this.#dirty.size > 0) await this.flush().catch(() => {});
+    for (const key of this.keys()) {
+      if (this.#bytes <= this.#maxBytes) break;
+      if (this.#dirty.has(key)) continue;
+      this.#deleteLocal(key);
+      this.#forgetResident(key);
+    }
+  }
+
   /**
    * Emits `evict`/`expire` for every entry the Rust core reclaimed during the operation
    * that just ran — a capacity sweep inside `set`, or lazy TTL reclamation inside `get`.
@@ -2217,6 +2515,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // exactly as in wasm mode, so `evict`/`expire` stay indistinguishable to callers.
       const value = (this.#storage === 'js' ? this.#values.get(id) : drops[i]!.value) as V;
       if (this.#storage === 'js') this.#forget(key, id);
+      else this.#forgetResident(key);
       if (reason === 'evict') this.#events.emit('evict', { type: 'evict', key, value });
       else this.#events.emit('expire', { type: 'expire', key, value });
     }
