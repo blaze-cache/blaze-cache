@@ -204,6 +204,40 @@ paging. Custom adapters may omit it — `cache.persistence.scan` is then `undefi
 is how the devtools panel detects the bounded-snapshot fallback. v1 rows are migrated
 eagerly on the versionchange transaction; a newer schema still resets only its namespace.
 
+### Tiered offline storage (0.5.0-beta.4)
+
+By default the cache hydrates every stored value into memory. Tiered mode flips that: storage
+is the source of truth and memory is a bounded working set.
+
+```ts
+const cache = await createCache({
+  capacity: 1000,
+  persistence: { namespace: 'app', tiered: true, maxBytes: 32 * 1024 * 1024 },
+});
+
+cache.get('user:42'); // synchronous, memory-only (miss is normal after a cold start)
+await cache.getAsync('user:42'); // wasm miss → load from storage → admit → return
+await cache.queryAsync({ prefix: 'user:', limit: 50 }); // paged, metadata from storage
+cache.query({ prefix: 'user:', limit: 50 }); // still sync/memory-only; warns in tiered mode
+```
+
+- **Metadata-only hydrate** — startup walks stored rows without cloning their values.
+- **`getAsync()`** is explicit: `get()` never silently becomes async. It refuses rows with a
+  queued delete/clear, prefers a queued newer write over a stale disk row, and drops a load
+  that crossed a generation rotation.
+- **`queryAsync()`** flushes queued writes first, then reads metadata through `scan()` (or the
+  adapter's `load()`), applying tags/TTL/expiry/allow-list filters. `includeValues: true`
+  loads values one page at a time through the working set and still requires `maxEntries` and
+  `maxValueBytes`; it never moves hit/miss statistics.
+- **Bounded working set** — SIEVE still governs memory. Dirty values are buffered and flushed
+  before they can be evicted, so a dataset larger than `capacity`/`maxBytes` survives.
+  `SetOptions.sizeHint` supplies the byte size for opaque values (JS cannot measure them);
+  the hint is stored on the metadata row so later reads keep the budget accurate.
+- **Invalidation reaches storage** — `invalidateTags()` and `prune()` sweep stored rows too,
+  and reads refuse a tag until its sweep lands.
+- **Quota** — a `QuotaExceededError` during a flush degrades to memory-only (values stay in
+  memory, tiered eviction switches off) instead of retrying forever or shedding unbacked data.
+
 ## The `@blaze-cache/core/shared` subpath
 
 A wasm-free, server-safe subpath holding the redaction patterns (`REDACT_KEY_PATTERNS`,
