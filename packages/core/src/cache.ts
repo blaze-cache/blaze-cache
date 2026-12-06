@@ -339,6 +339,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   readonly #entryBytes = new Map<string, number>();
   /** Buffered records for dirty keys so flush can survive memory eviction (tiered). */
   readonly #pendingWrites = new Map<string, PersistedRecord>();
+  /**
+   * Tags invalidated in memory whose stored rows have not been swept yet (tiered only).
+   * While a tag is here, `getAsync()`/`queryAsync()` refuse rows carrying it so the
+   * metadata-only working set can never resurrect an invalidated value.
+   */
+  readonly #pendingInvalidatedTags = new Set<string>();
 
   private constructor(wasm: WasmCache, storage: 'wasm' | 'js' = 'wasm', indexes = false) {
     this.#wasm = wasm;
@@ -467,15 +473,47 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     if (!this.#tiered || !this.#persist || this.#disposed) {
       return this.get(key); // normal miss (records miss/events)
     }
+    // A queued delete (or a pending full clear) is an intent to remove: never let the
+    // still-stored copy back into memory.
+    if (this.#clearAll || this.#deleted.has(key)) return this.get(key);
+    // A newer value may already be queued while the key is not resident (capacity
+    // eviction): adopt that record instead of the older row still on disk.
+    const queued = this.#pendingWrites.get(key);
+    if (queued) {
+      const remaining =
+        queued.ttlMs === null ? null : queued.ttlMs - (Date.now() - queued.storedAt);
+      if (remaining !== null && remaining <= 0) {
+        this.#queueDiskDelete(key);
+        return this.get(key);
+      }
+      this.#admitRecord(
+        key,
+        queued.value as V,
+        remaining,
+        queued.tags,
+        (queued as PersistedRecord & { size?: number }).size,
+      );
+      return this.get(key);
+    }
+
+    const epoch = this.#epoch;
     const rec = await this.#loadPersistedRecord(key);
+    // The session changed under the read (rotate): the row belongs to a generation
+    // that no longer exists. Mutations that landed while waiting win over the read.
+    if (epoch !== this.#epoch) return this.get(key);
+    if (this.#clearAll || this.#deleted.has(key) || this.#dirty.has(key)) return this.get(key);
     if (!rec) return this.get(key);
+    // A tag invalidated in memory but not yet swept from storage is equally gone.
+    if (rec.tags.some((tag) => this.#pendingInvalidatedTags.has(tag))) {
+      this.#queueDiskDelete(key);
+      return this.get(key);
+    }
     const now = Date.now();
     const remaining = rec.ttlMs === null ? null : rec.ttlMs - (now - rec.storedAt);
     if (remaining !== null && remaining <= 0) {
-      void this.#persist.remove([key]).catch(() => {});
+      this.#queueDiskDelete(key);
       return this.get(key);
     }
-    await this.flush().catch(() => {}); // flush dirty keys before admitting (tiered safety)
     this.#admitRecord(
       key,
       rec.value as V,
@@ -484,6 +522,17 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       (rec as PersistedRecord & { size?: number }).size,
     );
     return this.get(key);
+  }
+
+  /**
+   * Queues a row deletion through the flush chain instead of deleting it behind a
+   * concurrent flush's back (which could drop a newer value the flush is writing).
+   */
+  #queueDiskDelete(key: string): void {
+    this.#dirty.delete(key);
+    this.#pendingWrites.delete(key);
+    this.#deleted.add(key);
+    this.#scheduleFlush();
   }
 
   /**
@@ -747,6 +796,10 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     const persist = this.#persist;
     if (!persist || this.#disposed) return this.query<V2>(filter);
 
+    // Storage is the source for this read: land every queued write first so the page
+    // cannot report stale metadata (old tags/TTL) or rows already deleted in memory.
+    await this.flush();
+
     let rows: EntrySummary[];
     let nextCursor: string | null;
     let truncated = false;
@@ -786,11 +839,24 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       }
     }
 
+    // Rows carrying a tag invalidated in memory but not swept from storage yet are gone
+    // from the caller's point of view.
+    if (this.#pendingInvalidatedTags.size > 0) {
+      rows = rows.filter((row) => !row.tags.some((tag) => this.#pendingInvalidatedTags.has(tag)));
+    }
     if (filter.keys) {
       const allow = new Set(filter.keys);
       rows = rows.filter((r) => allow.has(r.key));
     }
     if (filter.where) rows = rows.filter((r) => filter.where!(r));
+
+    // `maxEntries` bounds the metadata page too, exactly like the sync query(); the
+    // cursor is re-anchored on the last returned row so the cut rows stay reachable.
+    if (filter.maxEntries !== undefined && filter.maxEntries < rows.length) {
+      rows = rows.slice(0, filter.maxEntries);
+      truncated = true;
+      nextCursor = rows[rows.length - 1]!.key;
+    }
 
     if (!filter.includeValues) {
       return { items: rows, nextCursor, ...(truncated ? { truncated: true } : {}) };
@@ -804,14 +870,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       const size = row.size ?? estimateValueBytes(value);
       if (filter.maxValueBytes !== undefined && bytes + size > filter.maxValueBytes) {
         truncated = true;
+        // Only a cap can leave rows unseen; re-anchor so they are reachable next page.
+        if (items.length > 0) nextCursor = items[items.length - 1]!.key;
         break;
       }
       bytes += size;
       items.push({ ...row, value: value as unknown as V2, size });
-      if (filter.maxEntries !== undefined && items.length >= filter.maxEntries) {
-        truncated = true;
-        break;
-      }
     }
     return { items, nextCursor, ...(truncated ? { truncated: true } : {}) };
   }
@@ -1146,6 +1210,9 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   delete(key: string): boolean {
     const removed = this.#deleteLocal(key);
     if (removed && this.#hasChangeConsumers) this.#notify({ type: 'delete', key });
+    // Tiered: memory is a working set, so a key that is not resident may still be on
+    // disk. Queue its removal instead of leaving the row to resurrect on the next read.
+    else if (!removed && this.#tiered && this.#persist) this.#queueDiskDelete(key);
     return removed;
   }
 
@@ -1158,10 +1225,16 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     const result = new Array<boolean>(removed.length);
     for (let i = 0; i < removed.length; i += 1) {
       result[i] = removed[i] === 1;
-      if (result[i] && this.#storage === 'js') {
+      if (!result[i]) {
+        // Same as delete(): a non-resident key may still be stored (tiered).
+        if (this.#tiered && this.#persist) this.#queueDiskDelete(keys[i]!);
+      } else if (this.#storage === 'js') {
         const id = this.#ids.get(keys[i]!);
         if (id !== undefined) this.#values.delete(id);
         this.#ids.delete(keys[i]!);
+        this.#forgetResident(keys[i]!);
+      } else {
+        this.#forgetResident(keys[i]!);
       }
     }
     if (this.#hasChangeConsumers) {
@@ -1177,12 +1250,19 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     if (tags.length === 0) return [];
     const removed = this.#wasm.invalidateTags(tags);
     if (this.#storage === 'js') this.#forgetKeys(removed);
+    // In tiered mode memory is only a working set: the stored rows carrying these tags
+    // must be purged too, or the next getAsync() would resurrect them.
+    this.#purgeDisk(tags);
     if (removed.length > 0 && this.#hasChangeConsumers) {
       // `tags` is additive (0.5.0): listeners see the original names even though the
       // entries — and therefore `tagsOf(key)` — are already gone.
       this.#notify({ type: 'invalidate', keys: removed, tags });
       this.#multiTab?.publishInvalidateTags(tags);
       this.#multiTab?.markEpoch();
+    } else if (this.#tiered && this.#multiTab?.active) {
+      // Nothing was resident, but other tabs' working sets may hold the same tags.
+      this.#multiTab.publishInvalidateTags(tags);
+      this.#multiTab.markEpoch();
     }
     return removed;
   }
@@ -1191,10 +1271,59 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   prune(): string[] {
     const removed = this.#wasm.prune();
     if (this.#storage === 'js') this.#forgetKeys(removed);
+    // Stored rows whose TTL elapsed while they were out of memory are reclaimed too.
+    this.#purgeDisk(null);
     if (removed.length > 0 && this.#hasChangeConsumers) {
       this.#notify({ type: 'prune', keys: removed });
     }
     return removed;
+  }
+
+  /**
+   * Queues a disk-side purge for rows that are no longer valid (tiered only):
+   * `tags` given → every stored row carrying one of them; `null` → expired rows.
+   *
+   * The sweep is chained onto the same serialised queue flush uses, so an explicit
+   * `flush()` right after invalidateTags()/prune() is guaranteed to run *after* the
+   * scan queued its deletes. Until the sweep finishes, the tags stay in
+   * {@link #pendingInvalidatedTags} so a concurrent getAsync() refuses them.
+   */
+  #purgeDisk(tags: readonly string[] | null): void {
+    if (!this.#tiered || !this.#persist || this.#disposed) return;
+    if (tags !== null) for (const tag of tags) this.#pendingInvalidatedTags.add(tag);
+    const sweep = () => this.#sweepDisk(tags);
+    this.#chain = this.#chain.then(sweep, sweep);
+  }
+
+  /** One metadata-only walk of storage, queueing deletes for invalidated/expired rows. */
+  async #sweepDisk(tags: readonly string[] | null): Promise<void> {
+    const persist = this.#persist;
+    if (!persist || this.#disposed || typeof persist.scan !== 'function') return;
+    const epoch = this.#epoch;
+    const filter: ScanFilter =
+      tags === null ? { ttlRange: { max: 0 } } : { tags: { any: [...tags] } };
+    try {
+      let cursor: string | undefined;
+      do {
+        const page = await persist.scan(filter, { limit: 500, cursor });
+        if (epoch !== this.#epoch || this.#disposed) return;
+        for (const row of page.rows) {
+          // A newer in-memory write wins over the stored row (it is saved by the next
+          // flush, which is ordered after this sweep).
+          if (this.#dirty.has(row.key)) continue;
+          this.#dirty.delete(row.key);
+          this.#pendingWrites.delete(row.key);
+          this.#deleted.add(row.key);
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+    } catch (error) {
+      this.#notifyError(error, '[blaze-cache] tiered disk sweep failed.');
+    } finally {
+      if (tags !== null && epoch === this.#epoch) {
+        for (const tag of tags) this.#pendingInvalidatedTags.delete(tag);
+      }
+    }
   }
 
   /** Empties the cache. */
@@ -1563,6 +1692,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         applyInvalidateTags(tags) {
           const removed = self.#wasm.invalidateTags(tags);
           self.#forgetKeys(removed);
+          // Same disk-side purge as a local invalidation: the rows must not resurrect.
+          self.#purgeDisk(tags);
           if (removed.length > 0 && self.#hasChangeConsumers) {
             self.#notify({ type: 'invalidate', keys: removed, tags }, false);
           }
@@ -1711,6 +1842,11 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // degrades to memory-only instead of breaking `create`. The failure is still
       // recorded and handed to `onError`, so an operator watching persistence hears it.
       this.#persist = null;
+      // Tiered mode is a persistence feature: with no adapter behind it, the
+      // working-set budget would evict values that exist nowhere else. Fall back to a
+      // plain memory cache (SIEVE still bounds it by capacity).
+      this.#tiered = false;
+      this.#maxBytes = Number.POSITIVE_INFINITY;
       this.#recordError('hydrate', error);
       console.warn('[blaze-cache] persistence unavailable — running memory-only.', error);
       // The console.warn above already announced the degrade; `onError` only fires when
