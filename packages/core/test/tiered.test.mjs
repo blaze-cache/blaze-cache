@@ -292,4 +292,193 @@ describe('tiered mode (beta.4)', () => {
     assert.equal(cache.has('a'), true);
     await cache.dispose();
   });
+
+  // ---------------------------------------------------- regression: beta.4 P2
+  it('persists the sizeHint on the metadata row', async () => {
+    freshIndexedDb();
+    const cache = await makeCache({
+      persistence: { namespace: 'tiered-size', tiered: true, debounceMs: 0 },
+    });
+    cache.set('obj', { a: 1 }, { sizeHint: 4096 });
+    await cache.flush();
+    const page = await cache.persistence.scan({}, { limit: 10 });
+    assert.equal(page.rows[0]?.size, 4096);
+    await cache.dispose();
+  });
+
+  it('keeps writes beyond maxRecords queued instead of dropping them', async () => {
+    const rows = new Map();
+    const adapter = {
+      load: async () => [...rows.values()],
+      save: async (records) => records.forEach((record) => rows.set(record.key, record)),
+      remove: async (keys) => keys.forEach((key) => rows.delete(key)),
+      clear: async () => rows.clear(),
+    };
+    const cache = await makeCache({
+      persistence: { adapter, debounceMs: 0, maxRecords: 1 },
+    });
+    cache.set('a', 1);
+    cache.set('b', 2);
+    await cache.flush();
+    // The overflow pass is scheduled after the first one settles.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual([...rows.keys()].sort(), ['a', 'b']);
+    await cache.dispose();
+  });
+
+  it('queryAsync excludes expired rows', async () => {
+    freshIndexedDb();
+    const seed = await makeCache({ persistence: { namespace: 'tiered-expired', debounceMs: 0 } });
+    seed.set('short', 'v', { ttlMs: 30 });
+    seed.set('long', 'v');
+    await seed.flush();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const cache = await makeCache({
+      persistence: { namespace: 'tiered-expired', tiered: true, debounceMs: 0 },
+    });
+    const page = await cache.queryAsync({ limit: 10 });
+    assert.deepEqual(
+      page.items.map((row) => row.key),
+      ['long'],
+    );
+    await cache.dispose();
+    await seed.dispose();
+  });
+
+  it('queryAsync fallback applies tags and ttlRange for adapters without scan', async () => {
+    const rows = new Map();
+    const adapter = {
+      load: async () => [...rows.values()],
+      save: async (records) => records.forEach((record) => rows.set(record.key, record)),
+      remove: async (keys) => keys.forEach((key) => rows.delete(key)),
+      clear: async () => rows.clear(),
+      keys: async () => [...rows.keys()],
+    };
+    const now = Date.now();
+    rows.set('u1', { key: 'u1', value: 1, tags: ['users'], ttlMs: 60_000, storedAt: now });
+    rows.set('p1', { key: 'p1', value: 2, tags: ['posts'], ttlMs: null, storedAt: now });
+    const cache = await makeCache({ persistence: { adapter, tiered: true, debounceMs: 0 } });
+    const tagged = await cache.queryAsync({ tags: { all: ['users'] }, limit: 10 });
+    assert.deepEqual(
+      tagged.items.map((row) => row.key),
+      ['u1'],
+    );
+    // A max excludes permanent rows.
+    const fresh = await cache.queryAsync({ ttlRange: { max: 30_000 }, limit: 10 });
+    assert.deepEqual(
+      fresh.items.map((row) => row.key),
+      [],
+    );
+    await cache.dispose();
+  });
+
+  it('queryAsync includeValues does not move hit/miss statistics', async () => {
+    freshIndexedDb();
+    const seed = await makeCache({ persistence: { namespace: 'tiered-stats', debounceMs: 0 } });
+    seed.set('a', 'v');
+    await seed.flush();
+
+    const cache = await makeCache({
+      persistence: { namespace: 'tiered-stats', tiered: true, debounceMs: 0 },
+    });
+    const before = cache.stats();
+    const page = await cache.queryAsync({
+      limit: 10,
+      includeValues: true,
+      maxEntries: 10,
+      maxValueBytes: 1000,
+    });
+    assert.equal(page.items.length, 1);
+    const after = cache.stats();
+    assert.equal(after.hits, before.hits);
+    assert.equal(after.misses, before.misses);
+    await cache.dispose();
+    await seed.dispose();
+  });
+
+  it('queryAsync reports withTotal and pages a where-filtered full scan', async () => {
+    freshIndexedDb();
+    const seed = await makeCache({ persistence: { namespace: 'tiered-where', debounceMs: 0 } });
+    for (const key of ['a', 'b', 'c', 'd', 'e']) seed.set(key, key);
+    await seed.flush();
+
+    const cache = await makeCache({
+      persistence: { namespace: 'tiered-where', tiered: true, debounceMs: 0 },
+    });
+    const counted = await cache.queryAsync({ limit: 2, withTotal: true });
+    assert.equal(counted.total, 5);
+    assert.deepEqual(
+      counted.items.map((row) => row.key),
+      ['a', 'b'],
+    );
+
+    const first = await cache.queryAsync({
+      limit: 2,
+      fullScan: true,
+      where: (row) => row.key !== 'b',
+    });
+    assert.deepEqual(
+      first.items.map((row) => row.key),
+      ['a', 'c'],
+    );
+    assert.equal(first.nextCursor, 'c');
+    const second = await cache.queryAsync({
+      limit: 2,
+      fullScan: true,
+      cursor: first.nextCursor,
+      where: (row) => row.key !== 'b',
+    });
+    assert.deepEqual(
+      second.items.map((row) => row.key),
+      ['d', 'e'],
+    );
+    await cache.dispose();
+    await seed.dispose();
+  });
+
+  it('getAsync honours restoreExpired in tiered mode', async () => {
+    freshIndexedDb();
+    const seed = await makeCache({ persistence: { namespace: 'tiered-restore', debounceMs: 0 } });
+    seed.set('stale', 'v', { ttlMs: 30 });
+    await seed.flush();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const cache = await makeCache({
+      persistence: {
+        namespace: 'tiered-restore',
+        tiered: true,
+        debounceMs: 0,
+        restoreExpired: true,
+      },
+    });
+    assert.equal(await cache.getAsync('stale'), 'v');
+    assert.ok((cache.ttl('stale') ?? 0) > 0);
+    await cache.dispose();
+    await seed.dispose();
+  });
+
+  it('degrades to memory-only on a quota error instead of evicting or retrying', async () => {
+    const adapter = {
+      load: async () => [],
+      save: async () => {
+        const error = new Error('storage full');
+        error.name = 'QuotaExceededError';
+        throw error;
+      },
+      remove: async () => {},
+      clear: async () => {},
+      close: async () => {},
+    };
+    const cache = await makeCache({
+      persistence: { adapter, tiered: true, maxBytes: 1, debounceMs: 0 },
+    });
+    cache.set('a', 'value', { sizeHint: 100 });
+    await assert.rejects(() => cache.flush(), /storage full/);
+    assert.equal(cache.persistence.enabled, false);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Both the value and its working-set budget survive the degrade.
+    assert.equal(cache.has('a'), true);
+    await cache.dispose();
+  });
 });

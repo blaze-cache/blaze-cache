@@ -1,3 +1,5 @@
+import type { QueryOptions, QueryResult } from './query.js';
+
 /**
  * Options applied to a single write.
  */
@@ -274,6 +276,17 @@ export interface CacheSubscribeOptions {
  */
 export interface BlazeCacheLike<V = any> {
   get(key: string): V | undefined;
+  /**
+   * Tiered async lookup: the in-memory value when present, otherwise a value loaded
+   * from storage into the bounded working set. Optional — only tiered caches implement
+   * it; `get()` never silently becomes async.
+   */
+  getAsync?(key: string): Promise<V | undefined>;
+  /**
+   * Tiered disk-backed query beside the synchronous `query()`. Optional for the same
+   * reason as {@link getAsync}.
+   */
+  queryAsync?(filter: QueryOptions): Promise<QueryResult<V>>;
   set(key: string, value: V, options?: SetOptions): void;
   has(key: string): boolean;
   delete(key: string): boolean;
