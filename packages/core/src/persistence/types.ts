@@ -83,9 +83,10 @@ export interface ScanPageOptions {
    */
   limit: number;
   /**
-   * The `nextCursor` of the previous page: the last primary key of that page. Resumption
-   * restarts **after** it in ascending key order, so the anchor survives deletion of the
-   * anchor key itself and of any row around it.
+   * The `nextCursor` of the previous page: the cache key of that page's last row.
+   * Resumption restarts **after** it in ascending key order, so the anchor survives
+   * deletion of the anchor key itself and of any row around it. It is opaque: pass the
+   * value back unchanged.
    */
   cursor?: string;
 }
@@ -94,7 +95,7 @@ export interface ScanPageOptions {
 export interface ScanPage {
   rows: ScanRow[];
   /**
-   * The last primary key of this page when more matches follow — pass it back as
+   * The cache key of this page's last row when more matches follow — pass it back as
    * `cursor` for the next page; `null` when the walk is finished. A page is never
    * re-anchored on a row it did not return, so a full page with no further match still
    * reports `nextCursor: null` (the adapter looks one match ahead to know).
@@ -150,8 +151,8 @@ export interface CachePersistence {
    * * **On-disk filtering.** `prefix`/`tags`/`ttlRange` are answered by key ranges and
    *   index cursors (never a `getAll()` over the namespace), so a 100k-entry cache pages
    *   without materialising 100k rows. `queryAsync()` relies on this to stay O(page).
-   * * **Paging.** `limit` bounds the page; `nextCursor` is the opaque last primary key of
-   *   the page (ascending key order) and survives mutations around the anchor. Pass it
+   * * **Paging.** `limit` bounds the page; `nextCursor` is the opaque cache key of the
+   *   last row (ascending key order) and survives mutations around the anchor. Pass it
    *   back as `cursor` until it comes back `null`.
    * * **Ordering/consistency.** Rows come back sorted by their stored key; rows written or
    *   removed while paging may or may not be seen by later pages, but rows already

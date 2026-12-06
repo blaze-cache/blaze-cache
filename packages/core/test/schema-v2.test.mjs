@@ -197,7 +197,7 @@ describe('scan()', () => {
       first.rows.map((row) => row.key),
       ['image:1', 'user:1'],
     );
-    assert.equal(first.nextCursor, 'default\0user:1');
+    assert.equal(first.nextCursor, 'user:1');
     assert.equal(first.truncated, true);
     for (const row of first.rows) {
       assert.equal('value' in row, false, 'a scan row never contains a payload');
