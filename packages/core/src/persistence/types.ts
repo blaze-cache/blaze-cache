@@ -14,6 +14,12 @@ export interface PersistedRecord<V = unknown> {
   ttlMs: number | null;
   /** `Date.now()` at the moment the record was written. */
   storedAt: number;
+  /**
+   * Best-effort byte size of `value` (from `SetOptions.sizeHint` or an estimate).
+   * Optional: older rows and custom adapters may not carry it, in which case readers
+   * fall back to estimating the value they already hold.
+   */
+  size?: number;
 }
 
 /**

@@ -503,7 +503,10 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
             ttlMs: record.ttlMs,
             storedAt: record.storedAt,
             expiresAt: expiresAtOf(record),
-            size: estimateValueBytes(record.value),
+            size:
+              typeof record.size === 'number' && Number.isFinite(record.size)
+                ? record.size
+                : estimateValueBytes(record.value),
             id,
             ns,
             v: SCHEMA_VERSION,
@@ -915,6 +918,7 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
             tags: (source.tags as string[] | undefined) ?? [],
             ttlMs: (source.ttlMs as number | null | undefined) ?? null,
             storedAt: (source.storedAt as number | undefined) ?? 0,
+            ...(typeof source.size === 'number' ? { size: source.size } : {}),
           });
         } catch {
           unreadable += 1;
@@ -1017,6 +1021,12 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
             resolve(undefined);
             return;
           }
+          // A row stamped by a newer package is never guessed at (load() resets the
+          // namespace in the same situation); this point read simply reports absence.
+          if (typeof meta.v === 'number' && meta.v > SCHEMA_VERSION) {
+            resolve(undefined);
+            return;
+          }
           if (!hasValue) {
             // Legacy inline value
             if ('value' in meta) {
@@ -1033,7 +1043,14 @@ export function indexedDbPersistence(options: IndexedDbOptions = {}): CachePersi
           const tags = Array.isArray(meta.tags)
             ? (meta.tags.filter((t) => typeof t === 'string') as string[])
             : [];
-          resolve({ key, value, tags, ttlMs, storedAt });
+          resolve({
+            key,
+            value,
+            tags,
+            ttlMs,
+            storedAt,
+            ...(typeof meta.size === 'number' ? { size: meta.size } : {}),
+          });
         };
         tx.onerror = () =>
           reject(tx.error ?? new Error('blaze-cache: IndexedDB transaction failed'));
