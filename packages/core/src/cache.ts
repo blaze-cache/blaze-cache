@@ -2913,7 +2913,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   #stashPending(key: string): void {
     const entry = this.#entryFor(key);
     if (!entry) return;
-    const size = this.#entryBytes.get(key) ?? estimateValueBytes(entry.value);
+    const size =
+      this.#entryBytes.get(key) ?? (this.#budgeted() ? estimateValueBytes(entry.value) : 0);
     this.#pendingWrites.set(key, {
       key,
       value: entry.value,
@@ -2960,12 +2961,24 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     return all.find((r) => r.key === key);
   }
 
+  /**
+   * Whether any byte budget is in force. Byte sizes are only ever consulted by the
+   * working-set eviction (`maxBytes`) and the disk reclamation (`maxDiskBytes`), so with
+   * neither set there is nothing to measure: estimating every value would add work (and,
+   * for recursive values, a deep walk) to a path no policy reads.
+   */
+  #budgeted(): boolean {
+    return Number.isFinite(this.#maxBytes) || Number.isFinite(this.#maxDiskBytes);
+  }
+
   #noteResident(key: string, value: unknown, sizeHint?: number): void {
     if (!this.#tiered) return;
     const size =
       typeof sizeHint === 'number' && Number.isFinite(sizeHint) && sizeHint >= 0
         ? sizeHint
-        : estimateValueBytes(value);
+        : this.#budgeted()
+          ? estimateValueBytes(value)
+          : 0;
     const prev = this.#entryBytes.get(key) ?? 0;
     this.#entryBytes.set(key, size);
     this.#bytes += size - prev;
