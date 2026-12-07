@@ -518,24 +518,41 @@ describe('tiered mode (beta.4)', () => {
       multiTab: { enabled: true },
     });
     const b = await makeCache(options());
-    b.set('shared', 'value');
-    await b.flush();
-
     // A hydrates metadata only, so the key is *not* resident when it deletes it — the
     // case where the stored row goes away without any local mutation to announce.
     const a = await makeCache(options());
-    assert.equal(a.get('shared'), undefined);
-    a.delete('shared');
-    await a.flush();
+    try {
+      b.set('shared', 'value');
+      await b.flush();
+      assert.equal(a.get('shared'), undefined);
 
-    const deadline = Date.now() + 1000;
-    while (b.get('shared') !== undefined && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Event-driven, not sleep-polled: under a loaded test run BroadcastChannel delivery
+      // can exceed a fixed short deadline, so wait for the actual remote-delete event.
+      const dropped = new Promise((resolve) => {
+        const off = b.on((event) => {
+          if (event.type === 'remote-delete' && event.key === 'shared') {
+            off();
+            resolve();
+          }
+        });
+      });
+      a.delete('shared');
+      await a.flush();
+      await Promise.race([
+        dropped,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('no remote-delete tombstone within 5s')), 5000),
+        ),
+      ]);
+
+      assert.equal(b.get('shared'), undefined, 'the peer dropped its resident copy');
+      assert.equal(await b.getAsync('shared'), undefined, 'the shared row is gone too');
+    } finally {
+      // A leaked BroadcastChannel keeps the test runner's event loop alive forever, so a
+      // failed assertion must still close both caches.
+      await a.dispose();
+      await b.dispose();
     }
-    assert.equal(b.get('shared'), undefined, 'the peer dropped its resident copy');
-    assert.equal(await b.getAsync('shared'), undefined, 'the shared row is gone too');
-    await a.dispose();
-    await b.dispose();
   });
 
   // ------------------------------------------------- Stage 4 item 3: quota & reclamation
