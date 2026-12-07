@@ -481,4 +481,197 @@ describe('tiered mode (beta.4)', () => {
     assert.equal(cache.has('a'), true);
     await cache.dispose();
   });
+
+  // ------------------------------------------------- Stage 4 item 3: quota & reclamation
+  it('exposes navigator.storage estimate() and persist(), null where unsupported', async () => {
+    const cache = await makeCache({ persistence: { debounceMs: 0 } });
+    // Node has no StorageManager: the calls answer instead of throwing.
+    assert.equal(await cache.persistence.estimate(), null);
+    assert.equal(await cache.persistence.persist(), null);
+
+    if (typeof navigator !== 'undefined') {
+      const calls = { estimate: 0, persist: 0 };
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: {
+          estimate: async () => {
+            calls.estimate += 1;
+            return { usage: 42, quota: 100 };
+          },
+          persist: async () => {
+            calls.persist += 1;
+            return true;
+          },
+        },
+      });
+      try {
+        assert.deepEqual(await cache.persistence.estimate(), { usage: 42, quota: 100 });
+        assert.equal(await cache.persistence.persist(), true);
+        // A rejecting StorageManager degrades to null instead of surfacing.
+        navigator.storage.estimate = async () => {
+          throw new Error('blocked by policy');
+        };
+        assert.equal(await cache.persistence.estimate(), null);
+      } finally {
+        delete navigator.storage;
+      }
+      assert.deepEqual(calls, { estimate: 1, persist: 1 });
+    }
+    await cache.dispose();
+  });
+
+  it('rejects an invalid maxDiskBytes and ignores the budget without tiered mode', async () => {
+    freshIndexedDb();
+    await assert.rejects(
+      () => makeCache({ persistence: { tiered: true, maxDiskBytes: -1 } }),
+      RangeError,
+      'a negative disk budget fails loudly',
+    );
+    await assert.rejects(
+      () => makeCache({ persistence: { tiered: true, maxDiskBytes: Infinity } }),
+      RangeError,
+      'an infinite disk budget is not a budget',
+    );
+
+    // Non-tiered: every row is hydrated anyway, so the option must not delete any.
+    const seed = await makeCache({ persistence: { namespace: 'tiered-diskoff', debounceMs: 0 } });
+    seed.set('a', 'x'.repeat(500));
+    await seed.flush();
+    const cache = await makeCache({
+      persistence: { namespace: 'tiered-diskoff', maxDiskBytes: 1, debounceMs: 0 },
+    });
+    cache.set('b', 'y');
+    await cache.flush();
+    assert.deepEqual(
+      (await cache.persistence.scan({}, { limit: 10 })).rows.map((r) => r.key),
+      ['a', 'b'],
+    );
+    await cache.dispose();
+    await seed.dispose();
+  });
+
+  it('reclaims storage inside maxDiskBytes: expired rows first, then the oldest', async () => {
+    freshIndexedDb();
+    const seed = await makeCache({
+      persistence: { namespace: 'tiered-disk', tiered: true, debounceMs: 0 },
+    });
+    // Tiered seeding keeps the sizeHint on the row, so byte accounting is exact.
+    seed.set('gone', 'x', { ttlMs: 20, sizeHint: 200 });
+    await seed.flush();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    seed.set('old', 'x', { sizeHint: 200 });
+    await seed.flush();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    seed.set('mid', 'x', { sizeHint: 200 });
+    await seed.flush();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    seed.set('new', 'x', { sizeHint: 200 });
+    await seed.flush();
+
+    const cache = await makeCache({
+      persistence: {
+        namespace: 'tiered-disk',
+        tiered: true,
+        maxDiskBytes: 400,
+        debounceMs: 0,
+      },
+    });
+    cache.set('fresh', 'y', { sizeHint: 200 });
+    await cache.flush();
+
+    const page = await cache.persistence.scan({}, { limit: 50 });
+    // 4 × 200-byte rows fit the 400-byte budget: the expired row and the two oldest
+    // live rows went, newest-first survivors stay. Queued writes are never reclaimed.
+    assert.deepEqual(
+      page.rows.map((row) => row.key).sort(),
+      ['fresh', 'new'],
+      `unexpected survivors: ${JSON.stringify(page.rows)}`,
+    );
+    await cache.dispose();
+    await seed.dispose();
+  });
+
+  it('reclaims rows on a quota failure and retries before degrading', async () => {
+    const rows = new Map();
+    const at = Date.now();
+    rows.set('old', { key: 'old', value: 'x', tags: [], ttlMs: null, storedAt: at, size: 500 });
+    rows.set('old2', {
+      key: 'old2',
+      value: 'x',
+      tags: [],
+      ttlMs: null,
+      storedAt: at + 1,
+      size: 500,
+    });
+    let failing = 1;
+    const adapter = {
+      load: async () => [...rows.values()],
+      save: async (records) => records.forEach((record) => rows.set(record.key, record)),
+      remove: async (keys) => keys.forEach((key) => rows.delete(key)),
+      clear: async () => rows.clear(),
+      keys: async () => [...rows.keys()],
+      // The write path rejects exactly once with the standard quota error.
+      write: async (ops) => {
+        if (failing > 0) {
+          failing -= 1;
+          const error = new Error('quota exceeded');
+          error.name = 'QuotaExceededError';
+          throw error;
+        }
+        if (ops.clear) rows.clear();
+        for (const record of ops.save ?? []) rows.set(record.key, record);
+        for (const key of ops.remove ?? []) rows.delete(key);
+      },
+      // Metadata-only scan in ascending key order, one row of look-ahead.
+      scan: async (filter, options) => {
+        const now = Date.now();
+        const matched = [...rows.values()]
+          .filter((row) => typeof row.key === 'string')
+          .filter((row) => (filter.prefix ? row.key.startsWith(filter.prefix) : true))
+          .filter((row) =>
+            filter.ttlRange?.max === undefined && filter.ttlRange?.min === undefined
+              ? true
+              : row.ttlMs === null
+                ? filter.ttlRange.max === undefined
+                : (filter.ttlRange.min === undefined ||
+                    row.ttlMs - (now - row.storedAt) >= filter.ttlRange.min) &&
+                  (filter.ttlRange.max === undefined ||
+                    row.ttlMs - (now - row.storedAt) <= filter.ttlRange.max),
+          )
+          .sort((a, b) => (a.key < b.key ? -1 : 1))
+          .filter((row) => options.cursor === undefined || row.key > options.cursor)
+          .map((row) => ({
+            key: row.key,
+            tags: row.tags ?? [],
+            ttlMs: row.ttlMs,
+            storedAt: row.storedAt,
+            expiresAt: row.ttlMs === null ? null : row.storedAt + row.ttlMs,
+            ...(row.size !== undefined ? { size: row.size } : {}),
+          }));
+        const page = matched.slice(0, options.limit);
+        const truncated = matched.length > options.limit;
+        return {
+          rows: page,
+          nextCursor: truncated ? (page[page.length - 1]?.key ?? null) : null,
+          truncated,
+        };
+      },
+    };
+
+    const cache = await makeCache({ persistence: { adapter, tiered: true, debounceMs: 0 } });
+    cache.set('new', 'value', { sizeHint: 100 });
+    await assert.rejects(() => cache.flush(), /quota exceeded/);
+
+    // Reclamation made room instead of giving up: storage stays attached, and the
+    // oldest row is what paid for the space (500 of the 1000 stored bytes — the
+    // 10% target was already met by the first, oldest row).
+    assert.equal(cache.persistence.enabled, true);
+    assert.equal(rows.has('old'), false);
+    assert.equal(rows.has('old2'), true);
+
+    // The failed pass requeued its work and scheduled the retry itself.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(rows.has('new'), true, 'the retry lands the queued write');
+    await cache.dispose();
+  });
 });
