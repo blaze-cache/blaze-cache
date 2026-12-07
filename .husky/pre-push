@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 
-# Full verification before pushing to ANY branch. Deterministic checks run once; the benchmark
-# gate is retried once because short --quick samples are noisy on developer machines. CI still
-# runs the authoritative same-tree A/B gate.
+# Verification before pushing to ANY branch: lint/format plus every test suite.
+# The benchmark gate (pnpm bench:ci) is deliberately NOT run here — it takes minutes
+# and is noisy on developer machines. CI runs the authoritative same-tree A/B gate.
 pnpm lint &&
   pnpm test &&
   pnpm test:wasm &&
@@ -10,8 +10,3 @@ pnpm lint &&
 
 # Playwright browser suites are skipped on push: they need real browsers (Firefox/WebKit
 # frequently fail to launch on developer machines). CI runs the authoritative matrix.
-
-if ! pnpm bench:ci; then
-  echo "bench:ci failed — retrying once before blocking the push"
-  pnpm bench:ci
-fi
