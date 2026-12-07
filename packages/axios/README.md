@@ -7,6 +7,11 @@
 Cache HTTP responses in axios via a WebAssembly cache — TTLs, tags, Cache-Control
 support and IndexedDB persistence.
 
+Persistence is configured on the cache itself, so tiered offline storage
+(`0.5.0-beta.4`: `persistence: { tiered: true, maxBytes }`, values loaded on demand via
+`getAsync()`) works behind this adapter unchanged — see
+[Tiered offline storage](../core#tiered-offline-storage-050-beta4).
+
 ## Install
 
 ```sh
