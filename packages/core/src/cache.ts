@@ -58,6 +58,26 @@ export const DEFAULT_MAX_RECORDS = 2000;
  */
 const MAX_FAILED_FLUSHES = 3;
 /**
+ * How many of the oldest rows a disk-reclamation walk keeps as removal candidates.
+ *
+ * A walk pages the whole namespace in search of the oldest rows, but only ever holds
+ * this many of them in memory (the page is merged in and truncated), so reclaiming a
+ * 1M-row namespace costs the same resident bytes as reclaiming a 10-row one.
+ */
+const RECLAIM_CANDIDATES = 2048;
+/**
+ * Minimum gap between two budget-driven reclamation walks. Storage is re-checked after
+ * every flush, but the walk itself pages metadata — throttling keeps a write burst from
+ * turning into a scan-per-flush.
+ */
+const RECLAIM_INTERVAL_MS = 5_000;
+/**
+ * Share of stored bytes a quota-driven reclaim frees before the flush is retried. A
+ * `QuotaExceededError` is origin-wide, so freeing a slice is a best-effort attempt: if
+ * the retry still fails, the cache degrades to memory-only as before.
+ */
+const QUOTA_RECLAIM_RATIO = 0.1;
+/**
  * Shared stand-in for "no tags" on the write path.
  *
  * The binding copies the array into wasm memory synchronously during the call and never
@@ -374,12 +394,16 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   #tiered = false;
   /** Byte budget for in-memory values when tiered (Infinity = no cap). */
   #maxBytes = Number.POSITIVE_INFINITY;
+  /** Disk budget for stored rows when tiered (Infinity = unbounded). */
+  #maxDiskBytes = Number.POSITIVE_INFINITY;
   /** Approximate bytes of values currently resident in memory (tiered only). */
   #bytes = 0;
   /** Per-key approximate bytes for resident values (tiered only). */
   readonly #entryBytes = new Map<string, number>();
   /** Buffered records for dirty keys so flush can survive memory eviction (tiered). */
   readonly #pendingWrites = new Map<string, PersistedRecord>();
+  /** `Date.now()` of the last budget reclamation walk (throttles scans of storage). */
+  #reclaimAt = 0;
   /**
    * Tags invalidated in memory whose stored rows have not been swept yet (tiered only).
    * While a tag is here, `getAsync()`/`queryAsync()` refuse rows carrying it so the
@@ -416,6 +440,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       hydrate: () => this.#controlHydrate(),
       rotate: (generation: string) => this.#rotate(generation),
       stats: () => this.#persistenceStats(),
+      estimate: () => this.#controlEstimate(),
+      persist: () => this.#controlPersist(),
       // A getter, not an eager method: only adapters that implement `scan` expose it, so
       // devtools can feature-detect without having to know the concrete adapter.
       get scan() {
@@ -1408,6 +1434,120 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     }
   }
 
+  /**
+   * Disk-side reclamation (tiered): gives storage back, so a bounded disk stays bounded
+   * and a merely-full origin recovers instead of degrading to memory-only.
+   *
+   * Policy — **TTL first, then age**:
+   *
+   * 1. every expired row goes: it costs quota and can never be read again;
+   * 2. then the oldest rows by write time until the target is met — under `maxDiskBytes`
+   *    until the estimate fits the budget, on a quota failure until a fixed share of the
+   *    namespace's bytes is free for the retry.
+   *
+   * Rows with queued work are skipped: their buffered copy is the newest state of that
+   * key, and the next flush rewrites it anyway. The oldest candidates are kept in a
+   * bounded, sorted buffer, so the walk is metadata-only (no value is ever read) and its
+   * memory does not grow with the namespace. Rows are removed directly — this runs
+   * inside the serialised flush pass, so there is no queue hop to wait for.
+   *
+   * Returns the number of rows removed (0 when nothing applied: no tiered mode, no
+   * `scan()`, nothing reclaimable, or a throttled budget pass).
+   */
+  async #reclaimDisk(reason: 'budget' | 'quota'): Promise<number> {
+    const persist = this.#persist;
+    if (!this.#tiered || !persist || this.#disposed || typeof persist.scan !== 'function') {
+      return 0;
+    }
+    if (reason === 'budget') {
+      if (!Number.isFinite(this.#maxDiskBytes)) return 0;
+      const at = Date.now();
+      if (at - this.#reclaimAt < RECLAIM_INTERVAL_MS) return 0;
+      this.#reclaimAt = at;
+    }
+
+    const epoch = this.#epoch;
+    const now = Date.now();
+    const expired: string[] = [];
+    /** Oldest-first candidates for age-based removal, truncated to the bound. */
+    let candidates: ScanRow[] = [];
+    let usedBytes = 0;
+    let expiredBytes = 0;
+
+    try {
+      let cursor: string | undefined;
+      do {
+        const page = await persist.scan({}, { limit: 500, cursor });
+        if (epoch !== this.#epoch || this.#disposed || this.#persist !== persist) return 0;
+        for (const row of page.rows) {
+          // Queued work is the newest state of its key — never reclaimed, and not counted:
+          // a key with no row yet would otherwise add bytes that storage does not hold.
+          if (
+            this.#dirty.has(row.key) ||
+            this.#pendingWrites.has(row.key) ||
+            this.#deleted.has(row.key)
+          ) {
+            continue;
+          }
+          const size = row.size ?? 0;
+          usedBytes += size;
+          if (row.expiresAt !== null && row.expiresAt <= now) {
+            expired.push(row.key);
+            expiredBytes += size;
+          } else {
+            candidates.push(row);
+          }
+        }
+        // Merge step of "keep the K oldest": sort what arrived, drop everything past K.
+        if (candidates.length > RECLAIM_CANDIDATES) {
+          candidates.sort((a, b) => a.storedAt - b.storedAt);
+          candidates.length = RECLAIM_CANDIDATES;
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+    } catch (error) {
+      this.#notifyError(error, '[blaze-cache] disk reclamation scan failed.');
+      return 0;
+    }
+
+    candidates.sort((a, b) => a.storedAt - b.storedAt);
+    const keys = [...expired];
+    let freed = expiredBytes;
+
+    if (reason === 'quota') {
+      const target = usedBytes * QUOTA_RECLAIM_RATIO;
+      for (const row of candidates) {
+        if (freed >= target) break;
+        keys.push(row.key);
+        freed += row.size ?? 0;
+      }
+    } else {
+      let over = usedBytes - freed - this.#maxDiskBytes;
+      for (const row of candidates) {
+        if (over <= 0) break;
+        keys.push(row.key);
+        const size = row.size ?? 0;
+        freed += size;
+        over -= size;
+      }
+    }
+
+    if (keys.length === 0) return 0;
+    try {
+      await persist.remove(keys);
+    } catch (error) {
+      this.#notifyError(error, '[blaze-cache] disk reclamation failed.');
+      return 0;
+    }
+    if (reason === 'quota') {
+      // The only trace of an over-quota pinch: worth a line, since rows just went away.
+      console.warn(
+        `[blaze-cache] storage quota reached — reclaimed ${keys.length} stored row(s), retrying the flush.`,
+      );
+    }
+    return keys.length;
+  }
+
   /** Empties the cache. */
   clear(): void {
     this.#wasm.clear();
@@ -1904,6 +2044,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         `[blaze-cache] persistence.maxBytes must be a finite number >= 0, got ${String(maxBytes)}.`,
       );
     }
+    const maxDiskBytes = spec.maxDiskBytes;
+    if (maxDiskBytes !== undefined && (!Number.isFinite(maxDiskBytes) || maxDiskBytes < 0)) {
+      throw new RangeError(
+        `[blaze-cache] persistence.maxDiskBytes must be a finite number >= 0, got ${String(maxDiskBytes)}.`,
+      );
+    }
     const adapter = spec.adapter ?? indexedDbPersistence(spec);
     this.#persist = adapter;
     this.#namespace = spec.namespace ?? 'default';
@@ -1916,6 +2062,10 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     this.#onActivity = spec.onActivity;
     this.#tiered = tiered;
     this.#maxBytes = maxBytes ?? Number.POSITIVE_INFINITY;
+    // A disk budget is a tiered-mode policy: without tiered mode every stored row is
+    // about to be hydrated into memory anyway, so bounding it would only delete rows
+    // the next hydrate expects to find.
+    this.#maxDiskBytes = tiered ? (maxDiskBytes ?? Number.POSITIVE_INFINITY) : Infinity;
 
     try {
       await this.#hydrate(adapter);
@@ -1929,6 +2079,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // plain memory cache (SIEVE still bounds it by capacity).
       this.#tiered = false;
       this.#maxBytes = Number.POSITIVE_INFINITY;
+      this.#maxDiskBytes = Number.POSITIVE_INFINITY;
       this.#recordError('hydrate', error);
       console.warn('[blaze-cache] persistence unavailable — running memory-only.', error);
       // The console.warn above already announced the degrade; `onError` only fires when
@@ -2175,6 +2326,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     });
 
     let toRemove = deleted;
+    /** A quota pinch that reclamation already made room for: schedule the retry. */
+    let quotaReclaimed = false;
     try {
       // Reconcile the rows the wasm core dropped on its own. A capacity eviction inside
       // `set` and a lapsed TTL never queue a delete for persistence — the `evict`/`expire`
@@ -2252,6 +2405,9 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         records: records.length,
         durationMs: Date.now() - startedAt,
       });
+      // Disk budget: give storage back inside `maxDiskBytes` (throttled metadata walk,
+      // expired rows first and then the oldest). Only runs when the option is set.
+      await this.#reclaimDisk('budget');
       // More records than one pass may write were left queued: keep draining.
       if (queued.length > dirty.length) this.#scheduleFlush();
     } catch (error) {
@@ -2265,12 +2421,19 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       // awaited this flush (background passes route it to `onError` in their `catch`).
       this.#recordError('flush', error);
 
-      // Storage is full: retrying cannot help and shedding the working set would destroy
-      // the only remaining copy. Fall back to a plain memory cache, like a startup
-      // attach failure does.
+      // Storage is full: before giving up, hand some of it back. A quota failure is
+      // origin-wide, so freeing this namespace's expired (then oldest) rows may be
+      // enough for the retry — only when nothing can be reclaimed is the failure
+      // permanent, and only then does the cache shed the working set's backing store
+      // (keeping every value in memory, never dropping it).
       if (isQuotaError(error)) {
-        this.#degradeStorage();
-        throw error;
+        const reclaimed = await this.#reclaimDisk('quota');
+        if (epoch !== this.#epoch) return this.#abortPass(generation);
+        if (reclaimed === 0) {
+          this.#degradeStorage();
+          throw error;
+        }
+        quotaReclaimed = true;
       }
 
       // Hand back exactly what this pass claimed. Concurrent work that landed during the
@@ -2306,6 +2469,9 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
         // row that save would write.
         if (!this.#dirty.has(key)) this.#deleted.add(key);
       }
+      // Reclamation made room: the requeued work above goes back out on its own timer
+      // instead of waiting for the next mutation to trigger a flush.
+      if (quotaReclaimed) this.#scheduleFlush();
       throw error;
     }
   }
@@ -2330,6 +2496,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     this.#persist = null;
     this.#tiered = false;
     this.#maxBytes = Number.POSITIVE_INFINITY;
+    this.#maxDiskBytes = Number.POSITIVE_INFINITY;
     this.#dirty.clear();
     this.#deleted.clear();
     this.#clearAll = false;
@@ -2419,6 +2586,40 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       () => {},
     );
     return result;
+  }
+
+  /**
+   * `persistence.estimate()` — `navigator.storage.estimate()` behind one guard: the API
+   * is origin-wide and unrelated to whether an adapter is attached, but it does not
+   * exist outside a browser (or in contexts that block it). Never rejects, so callers can
+   * poll it from a UI.
+   */
+  async #controlEstimate(): Promise<StorageEstimate | null> {
+    const storage: StorageManager | undefined =
+      typeof navigator === 'undefined' ? undefined : navigator.storage;
+    if (!storage || typeof storage.estimate !== 'function') return null;
+    try {
+      return await storage.estimate();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * `persistence.persist()` — `navigator.storage.persist()` with the same contract:
+   * `true` granted, `false` refused, `null` where the API is unavailable. The grant is a
+   * hint the browser may still revoke, so a caller that depends on it should re-ask from
+   * a user gesture rather than cache the answer forever.
+   */
+  async #controlPersist(): Promise<boolean | null> {
+    const storage: StorageManager | undefined =
+      typeof navigator === 'undefined' ? undefined : navigator.storage;
+    if (!storage || typeof storage.persist !== 'function') return null;
+    try {
+      return await storage.persist();
+    } catch {
+      return null;
+    }
   }
 
   /**

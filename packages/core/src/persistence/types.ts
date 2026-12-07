@@ -305,6 +305,25 @@ export interface PersistenceControl {
   /** A snapshot of persistence's state and counters. */
   stats(): PersistenceStats;
   /**
+   * The origin's storage pressure — `navigator.storage.estimate()`, wrapped.
+   *
+   * `usage`/`quota` are origin-wide (all storage this site may use, not just this
+   * namespace), which is exactly what a `QuotaExceededError` reacts to. Resolves `null`
+   * where the API does not exist (Node, insecure contexts, older engines) and never
+   * rejects, so `estimate()` is safe to poll from a UI or a reclamation policy.
+   */
+  estimate(): Promise<StorageEstimate | null>;
+  /**
+   * Asks the browser to persist this origin's storage against automatic eviction
+   * (`navigator.storage.persist()`), the strongest hint available that the dataset
+   * should survive browser pressure.
+   *
+   * Resolves `true` when granted, `false` when the user/agent refused, and `null` where
+   * the API does not exist. Grants are remembered by the browser across visits and may
+   * be revoked — call it again from a user gesture if persistence matters to you.
+   */
+  persist(): Promise<boolean | null>;
+  /**
    * Paged, metadata-only read from the attached adapter, when it supports one.
    *
    * Present only when `CachePersistence.scan` exists — a getter on the control object, so
@@ -455,4 +474,23 @@ export interface PersistenceOptions extends IndexedDbOptions {
    * opaque values; otherwise a best-effort estimate is used (and may be `0`).
    */
   maxBytes?: number;
+  /**
+   * Disk-side budget for **stored** rows when `tiered` is on — the counterpart of
+   * `maxBytes`, which bounds memory. Ignored when `tiered` is off.
+   *
+   * After every flush the cache reclaims storage back inside the budget: expired rows go
+   * first (pure waste), then the oldest rows by write time until the estimate fits —
+   * a TTL-first, age-ordered policy. Queued writes are never reclaimed: their only copy
+   * is the buffer. A reclaimed row that is still resident stays in memory as a
+   * memory-only value; when the working set later evicts it, it is gone — that is the
+   * trade a disk budget makes, the same way `capacity` trades entries away.
+   *
+   * A `QuotaExceededError` runs the same reclamation (expired first, then oldest) before
+   * giving up, so a merely-full origin recovers instead of degrading to memory-only.
+   * Only when nothing can be reclaimed does the cache detach storage.
+   *
+   * Needs an adapter with `scan()` (the built-in IndexedDB one has it); without it the
+   * budget simply cannot be enforced and reclamation reports `0`.
+   */
+  maxDiskBytes?: number;
 }
