@@ -13,6 +13,10 @@
  *                      answer — which is exactly what the production suite asserts
  *                      against (dev `PROD` false → on, built bundle `PROD` true → off)
  *   persistence=1      create the cache with an IndexedDB persistence adapter
+ *   tiered=1           tiered offline storage: implies `persistence=1` (same namespace)
+ *                      and switches on the core cross-tab channel with it, so the tiered
+ *                      suite can assert the default invalidation-only propagation —
+ *                      tombstones and versions, never a value payload
  *
  * `window.__harness` is the test seam: the cache, the headless action bundle, this tab's
  * id (for `targetTab` addressing), a raw-channel poster for stale-drop fixtures, and
@@ -39,6 +43,7 @@ const namespace = params.get('ns');
 const maxTabs = Number(params.get('maxTabs') ?? '');
 const enabledParam = params.get('enabled');
 const persistence = params.get('persistence') === '1';
+const tiered = params.get('tiered') === '1';
 
 const crossTab =
   namespace === null
@@ -47,9 +52,19 @@ const crossTab =
 
 const cache = await createCache({
   capacity: 64,
-  ...(persistence
-    ? { persistence: { namespace: namespace ?? 'harness', debounceMs: 60_000 } }
+  ...(persistence || tiered
+    ? {
+        persistence: {
+          namespace: namespace ?? 'harness',
+          debounceMs: 60_000,
+          ...(tiered ? { tiered: true } : {}),
+        },
+      }
     : {}),
+  // Tiered mode's cross-tab contract is opt-in like any other: with it on, the sync
+  // strategy defaults to `invalidate` (tombstones, never payloads) — what the tiered
+  // suite asserts. Non-tiered harness pages keep the channel off, exactly as before.
+  ...(tiered ? { multiTab: { enabled: true } } : {}),
 });
 
 // One handle for harness and panel — see the doc comment above.
