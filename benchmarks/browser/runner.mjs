@@ -36,6 +36,7 @@ Options
   --filter=TEXT     only scenarios whose id contains TEXT
   --idb             run the real-IndexedDB flush/hydration scenario instead
   --idb-records=N   records for --idb                         (default 1000)
+                    (--samples sets its timed passes; the table reports median + spread)
   --devtools        mount the open devtools panel on the blaze caches under test
   --quick           fast smoke run
   --out=FILE        also write the JSON result to FILE
@@ -116,15 +117,16 @@ function renderTable(rows, showPayload) {
 
 /** Real-IDB runs are labelled separately — they are not comparable with in-memory rows. */
 function renderIdb(result) {
+  const pct = (value) => `±${Math.round(value)}%`;
   const lines = [
     'blaze-cache browser benchmark — real IndexedDB',
     `  ${result.environment.runtime} ${result.environment.version} · ${result.environment.browser ?? 'unknown'}`,
-    `  ${result.adapter} · ${result.records.toLocaleString('en-US')} records · ${result.payloadKind}`,
+    `  ${result.adapter} · ${result.records.toLocaleString('en-US')} records · ${result.payloadKind} · median of ${result.samples} passes`,
     '',
-    `  writes (set):     ${result.writeMs.toFixed(1)}ms`,
-    `  flush (commit):   ${result.flushMs.toFixed(1)}ms`,
-    `  hydrate (new cache): ${result.hydrateMs.toFixed(1)}ms — ${result.restored} restored`,
-    `  scan (100 metadata rows): ${result.scanMs.toFixed(1)}ms — ${result.scanned} rows, truncated ${result.truncated}`,
+    `  writes (set):     ${result.writeMs.toFixed(1)}ms  ${pct(result.spread.write)}`,
+    `  flush (commit):   ${result.flushMs.toFixed(1)}ms  ${pct(result.spread.flush)}`,
+    `  hydrate (new cache): ${result.hydrateMs.toFixed(1)}ms  ${pct(result.spread.hydrate)} — ${result.restored} restored`,
+    `  scan (100 metadata rows): ${result.scanMs.toFixed(1)}ms  ${pct(result.spread.scan)} — ${result.scanned} rows, truncated ${result.truncated}`,
     '',
     '  These figures touch disk and are NOT comparable with the in-memory adapter table.',
     '  Publish hardware, adapter and spread alongside them (docs/benchmarks/RESULTS.md).',
@@ -251,6 +253,7 @@ async function main() {
         },
         {
           records: intOpt(values, 'idb-records', 1_000),
+          samples: intOpt(values, 'samples', 7),
           payloadKind: options.payloadKind,
         },
       );
