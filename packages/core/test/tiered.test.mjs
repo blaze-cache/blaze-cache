@@ -319,9 +319,9 @@ describe('tiered mode (beta.4)', () => {
     });
     cache.set('a', 1);
     cache.set('b', 2);
+    // maxRecords=1 forces two passes — an awaited flush drains both, so the second chunk
+    // is durable the moment this resolves rather than one timer hop later.
     await cache.flush();
-    // The overflow pass is scheduled after the first one settles.
-    await new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual([...rows.keys()].sort(), ['a', 'b']);
     await cache.dispose();
   });
