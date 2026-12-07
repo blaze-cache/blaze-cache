@@ -6,7 +6,10 @@
 pnpm lint &&
   pnpm test &&
   pnpm test:wasm &&
-  pnpm -r test
+  pnpm -r --filter '!blaze-cache-browser-tests' test
+
+# Playwright browser suites are skipped on push: they need real browsers (Firefox/WebKit
+# frequently fail to launch on developer machines). CI runs the authoritative matrix.
 
 if ! pnpm bench:ci; then
   echo "bench:ci failed — retrying once before blocking the push"
