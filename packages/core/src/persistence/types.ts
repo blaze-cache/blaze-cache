@@ -223,10 +223,15 @@ export type PersistenceActivity =
   | {
       type: 'hydrate-finish';
       generation: string;
-      /** Records that made it into memory. */
+      /** Records that made it into memory. Always `0` for a tiered (metadata-only) hydrate. */
       restored: number;
       /** Records skipped (malformed, expired, unreadable). */
       skipped: number;
+      /**
+       * Rows indexed without their values — present only on a tiered hydrate, where
+       * `restored` is `0` by design and this is the count of rows walked instead.
+       */
+      metadata?: number;
       durationMs: number;
     }
   /** The generation changed while a hydrate was loading — its records were discarded. */
@@ -258,6 +263,11 @@ export interface PersistenceStats {
   hydrates: number;
   /** Records restored into memory across all hydrates. */
   restored: number;
+  /**
+   * Rows indexed by tiered (metadata-only) hydrates, where no value entered memory.
+   * Absent until such a hydrate runs — non-tiered hydrates restore, they do not index.
+   */
+  metadata?: number;
   /** Records skipped across all hydrates — malformed, expired or unreadable. */
   skipped: number;
   /** Flush passes that completed. */

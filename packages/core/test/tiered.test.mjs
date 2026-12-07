@@ -482,6 +482,33 @@ describe('tiered mode (beta.4)', () => {
     await cache.dispose();
   });
 
+  it('a tiered hydrate indexes metadata instead of reporting restored records', async () => {
+    freshIndexedDb();
+    const seed = await makeCache({ persistence: { namespace: 'tiered-meta', debounceMs: 0 } });
+    seed.set('a', 'x');
+    seed.set('b', 'x');
+    await seed.flush();
+
+    const activity = [];
+    const cache = await makeCache({
+      persistence: {
+        namespace: 'tiered-meta',
+        tiered: true,
+        debounceMs: 0,
+        onActivity: (event) => activity.push(event),
+      },
+    });
+    const stats = cache.persistence.stats();
+    assert.equal(stats.restored, 0, 'nothing entered memory — values stay on disk');
+    assert.equal(stats.metadata, 2, 'both rows were indexed for on-demand loads');
+
+    const finish = activity.find((event) => event.type === 'hydrate-finish');
+    assert.equal(finish.restored, 0);
+    assert.equal(finish.metadata, 2);
+    await cache.dispose();
+    await seed.dispose();
+  });
+
   // ------------------------------------------------- Stage 4 item 3: quota & reclamation
   it('exposes navigator.storage estimate() and persist(), null where unsupported', async () => {
     const cache = await makeCache({ persistence: { debounceMs: 0 } });

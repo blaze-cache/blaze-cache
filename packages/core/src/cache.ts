@@ -362,6 +362,8 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
   #statHydrates = 0;
   #statRestored = 0;
   #statSkipped = 0;
+  /** Rows indexed by a metadata-only (tiered) hydrate — walked, never loaded into memory. */
+  #statMetadata = 0;
   #statFlushes = 0;
   #statRecordsWritten = 0;
   #statAborted = 0;
@@ -2124,7 +2126,9 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     // Tiered mode: metadata-only hydrate. Values stay on disk and are loaded on demand by
     // getAsync()/queryAsync(). This keeps memory bounded regardless of dataset size.
     if (this.#tiered) {
-      let restored = 0;
+      // `restored` means "records that made it into memory" — nothing does here, so the
+      // rows walked instead count as `metadata` (indexed for on-demand loads).
+      let metadata = 0;
       let skipped = 0;
       if (typeof adapter.scan === 'function') {
         let cursor: string | undefined;
@@ -2135,11 +2139,12 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
             this.#activity({ type: 'hydrate-abort', generation });
             return;
           }
-          restored += page.rows.length;
+          metadata += page.rows.length;
           cursor = page.nextCursor ?? undefined;
         } while (cursor !== undefined);
       } else {
-        // Fallback: read records but do not insert values into memory.
+        // Fallback: read records but do not insert values into memory. A malformed row is
+        // still one row too many, but a well-formed one is metadata, not a restore.
         const records = await adapter.load();
         if (epoch !== this.#epoch) {
           this.#statAborted += 1;
@@ -2151,19 +2156,20 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
             skipped += 1;
             continue;
           }
-          restored += 1;
+          metadata += 1;
         }
       }
       this.#clearAll = false;
       this.#statHydrates += 1;
-      this.#statRestored += restored;
+      this.#statMetadata += metadata;
       this.#statSkipped += skipped;
       this.#statLastHydrateAt = Date.now();
       this.#activity({
         type: 'hydrate-finish',
         generation,
-        restored,
+        restored: 0,
         skipped,
+        metadata,
         durationMs: Date.now() - startedAt,
       });
       return;
@@ -2691,6 +2697,7 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
       hydrates: this.#statHydrates,
       restored: this.#statRestored,
       skipped: this.#statSkipped,
+      ...(this.#statMetadata > 0 ? { metadata: this.#statMetadata } : {}),
       flushes: this.#statFlushes,
       recordsWritten: this.#statRecordsWritten,
       aborted: this.#statAborted,
