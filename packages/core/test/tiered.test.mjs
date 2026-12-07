@@ -509,6 +509,35 @@ describe('tiered mode (beta.4)', () => {
     await seed.dispose();
   });
 
+  // ------------------------------------------------- Stage 4 item 4: multi-tab
+
+  it('a tiered delete of a non-resident key tombstones it to peer tabs', async () => {
+    freshIndexedDb();
+    const options = () => ({
+      persistence: { namespace: 'tiered-x', tiered: true, debounceMs: 0 },
+      multiTab: { enabled: true },
+    });
+    const b = await makeCache(options());
+    b.set('shared', 'value');
+    await b.flush();
+
+    // A hydrates metadata only, so the key is *not* resident when it deletes it — the
+    // case where the stored row goes away without any local mutation to announce.
+    const a = await makeCache(options());
+    assert.equal(a.get('shared'), undefined);
+    a.delete('shared');
+    await a.flush();
+
+    const deadline = Date.now() + 1000;
+    while (b.get('shared') !== undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(b.get('shared'), undefined, 'the peer dropped its resident copy');
+    assert.equal(await b.getAsync('shared'), undefined, 'the shared row is gone too');
+    await a.dispose();
+    await b.dispose();
+  });
+
   // ------------------------------------------------- Stage 4 item 3: quota & reclamation
   it('exposes navigator.storage estimate() and persist(), null where unsupported', async () => {
     const cache = await makeCache({ persistence: { debounceMs: 0 } });

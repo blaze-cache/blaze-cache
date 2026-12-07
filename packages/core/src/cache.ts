@@ -1321,9 +1321,28 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     const removed = this.#deleteLocal(key);
     if (removed && this.#hasChangeConsumers) this.#notify({ type: 'delete', key });
     // Tiered: memory is a working set, so a key that is not resident may still be on
-    // disk. Queue its removal instead of leaving the row to resurrect on the next read.
-    else if (!removed && this.#tiered && this.#persist) this.#queueDiskDelete(key);
+    // disk. Queue its removal instead of leaving the row to resurrect on the next read —
+    // and tombstone it to the peers, whose resident copies are stale for the same reason.
+    else if (!removed && this.#tiered && this.#persist) {
+      this.#queueDiskDelete(key);
+      this.#publishRemoteDelete(key);
+    }
     return removed;
+  }
+
+  /**
+   * Tells the other tabs that a key is gone, for a delete this tab could not announce as
+   * a local mutation: the key was not resident here (tiered mode still removed its
+   * stored row), so there is no local change for listeners to hear — but a peer holding
+   * the value in memory must drop it, and our version must be recorded so a *later*,
+   * older message about the same key loses the stale-write race.
+   */
+  #publishRemoteDelete(key: string): void {
+    const sync = this.#multiTab;
+    if (!sync?.active) return;
+    sync.publishDelete(key);
+    const version = sync.lastVersion;
+    if (version) this.#versions.set(key, version);
   }
 
   /**
@@ -1336,8 +1355,13 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
     for (let i = 0; i < removed.length; i += 1) {
       result[i] = removed[i] === 1;
       if (!result[i]) {
-        // Same as delete(): a non-resident key may still be stored (tiered).
-        if (this.#tiered && this.#persist) this.#queueDiskDelete(keys[i]!);
+        // Same as delete(): a non-resident key may still be stored (tiered) — and peers
+        // holding it in memory must hear the tombstone even though nothing was resident
+        // here to remove.
+        if (this.#tiered && this.#persist) {
+          this.#queueDiskDelete(keys[i]!);
+          this.#publishRemoteDelete(keys[i]!);
+        }
       } else if (this.#storage === 'js') {
         const id = this.#ids.get(keys[i]!);
         if (id !== undefined) this.#values.delete(id);
