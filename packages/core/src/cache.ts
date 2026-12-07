@@ -1831,11 +1831,33 @@ export class BlazeCache<V = any> implements BlazeCacheLike<V> {
 
   /** The serialised flush chain, without the optional cross-tab Web Lock. */
   #flushChain(): Promise<void> {
-    this.#chain = this.#chain.then(
-      () => this.#runFlush(),
-      () => this.#runFlush(),
-    );
-    return this.#chain;
+    // One pass writes at most `maxRecords` (the adapter's batch size), so an awaited
+    // flush drains the queues chunk by chunk until they are empty: "await flush()" has to
+    // mean "everything queued is durable when this resolves", not "the first batch is".
+    // The pass cap only matters for a writer that keeps feeding the queue — that work is
+    // handed to the timer instead of spinning here forever.
+    let passes = 0;
+    const pass = (): Promise<void> => {
+      const done = this.#chain.then(
+        () => this.#runFlush(),
+        () => this.#runFlush(),
+      );
+      this.#chain = done.then(
+        () => {},
+        () => {},
+      );
+      return done.then(() => {
+        const pending = this.#dirty.size > 0 || this.#deleted.size > 0 || this.#clearAll;
+        if (!pending) return undefined;
+        passes += 1;
+        if (passes > 64) {
+          this.#scheduleFlush();
+          return undefined;
+        }
+        return pass();
+      });
+    };
+    return pass();
   }
 
   /**
