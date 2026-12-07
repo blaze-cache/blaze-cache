@@ -234,7 +234,7 @@ export function buildScenarios(options = {}) {
       id: 'mixed-90-10',
       category: 'control',
       title: '90% reads / 10% writes under capacity pressure',
-      adapters: ['map', 'quicklru', 'lrucache', 'blaze'],
+      adapters: ['map', 'quicklru', 'lrucache', 'blaze', 'blaze-tiered'],
       notes: [
         'The control for `full-featured`: same load plan, no deadline and no tags on the writes.',
         'Reads from a hot half, writes to a cold half of a `2 × capacity` key space, so the bounded caches evict continuously while Map keeps everything.',
@@ -262,7 +262,7 @@ export function buildScenarios(options = {}) {
       id: 'full-featured',
       category: 'headline',
       title: 'the same load, with TTL and tags on every write',
-      adapters: ['map-full', 'quicklru-full', 'lrucache-full', 'blaze'],
+      adapters: ['map-full', 'quicklru-full', 'lrucache-full', 'blaze', 'blaze-tiered'],
       notes: [
         'The headline: what does a bounded, expiring, tag-invalidatable cache cost?',
         `Identical to \`mixed-90-10\` except each write carries a one-hour deadline and one of ${TAG_COUNT} tags, and a tag is retired every ${cycle} iterations.`,

@@ -874,6 +874,46 @@
       "divisor": 10000,
       "sink": 402,
       "relative": 0.9113997016477152
+    },
+    {
+      "scenario": "mixed-90-10",
+      "adapter": "blaze-cache + tiered",
+      "payload": "small",
+      "payloadKind": "object",
+      "nsPerOp": 279.19322374623073,
+      "opsPerSecond": 3581748.8210564083,
+      "spread": 103.85106255805385,
+      "samples": [
+        344.13752286533025,
+        554.8963022156739,
+        269.23184976619615,
+        264.9511727651286,
+        279.19322374623073
+      ],
+      "opsPerSample": 160177,
+      "divisor": 1,
+      "sink": 825020,
+      "relative": 0.1710883204406099
+    },
+    {
+      "scenario": "full-featured",
+      "adapter": "blaze-cache + tiered",
+      "payload": "small",
+      "payloadKind": "object",
+      "nsPerOp": 356.2124540820263,
+      "opsPerSecond": 2807313.4123764425,
+      "spread": 9.361972982538463,
+      "samples": [
+        376.2492062644282,
+        382.21854284985193,
+        356.2124540820263,
+        353.44921575958267,
+        348.8700291382554
+      ],
+      "opsPerSample": 168507,
+      "divisor": 1,
+      "sink": 868168,
+      "relative": 0.28472650445269226
     }
   ]
 }
