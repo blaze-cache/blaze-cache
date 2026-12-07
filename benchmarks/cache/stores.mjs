@@ -709,6 +709,31 @@ export class BlazePersistAdapter {
   }
 }
 
+/**
+ * Blaze with **tiered offline storage** on (0.5.0-beta.4): identical SIEVE core, but disk is
+ * the source of truth — every `set` is additionally stashed so a flush survives memory
+ * eviction, and resident bytes are accounted against `maxBytes`. Storage is the built-in
+ * `MemoryPersistence`, so nothing touches a real disk here; the tiered *bookkeeping* is what
+ * is measured, alongside plain blaze in the hot-path scenarios.
+ */
+export class BlazeTieredAdapter extends BlazeAdapter {
+  static async create({ capacity, wasm } = {}) {
+    const cache = await createCache({
+      ...(wasm === undefined ? {} : { wasm }),
+      capacity,
+      persistence: {
+        adapter: new MemoryPersistence(),
+        tiered: true,
+        debounceMs: 0,
+        // Same cap as BlazePersistAdapter: a capacity-sized workload must not be silently
+        // truncated by the default per-flush record limit.
+        maxEntries: capacity,
+      },
+    });
+    return new BlazeTieredAdapter(observe(cache));
+  }
+}
+
 // ----------------------------------------------------------- observation hook
 
 /**
@@ -806,6 +831,13 @@ export function buildRegistry({ wasmProvider } = {}) {
     'blaze-persist': {
       label: 'blaze-cache + persistence',
       create: async ({ capacity }) => BlazePersistAdapter.create({ capacity, wasm: await wasm() }),
+    },
+    // Tiered mode on the hot path (0.5.0-beta.4): same SIEVE core, but every set is stashed
+    // for a memory-independent flush and resident bytes are accounted. Measured inside the
+    // feature scenarios so `bench:ci` gates the tiered bookkeeping against plain blaze.
+    'blaze-tiered': {
+      label: 'blaze-cache + tiered',
+      create: async ({ capacity }) => BlazeTieredAdapter.create({ capacity, wasm: await wasm() }),
     },
     'map-persist': {
       label: 'Map + written queue',
