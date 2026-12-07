@@ -58,6 +58,7 @@ Reads and writes are **synchronous**: the wasm module is instantiated once durin
   - [Accounts and logout/login](#accounts-and-logoutlogin)
   - [Schema versioning](#schema-versioning)
   - [Multiple tabs](#multiple-tabs)
+  - [Tiered offline storage](#tiered-offline-storage)
 - [Devtools](#devtools)
   - [In-app panel](#in-app-panel)
   - [Headless hook](#headless-hook)
@@ -304,6 +305,10 @@ A write never evicts itself: capacity is freed **before** the new entry is publi
 
 `get()` and `touch()` are what mark an entry as used; `peek()` deliberately does not, so
 polling a key can never turn it into an eviction-proof resident.
+
+With [tiered offline storage](#tiered-offline-storage) enabled, the same bound applies to
+the in-memory **working set**: memory may drop an entry that still exists on disk, and
+`getAsync()` reads it back — eviction stops meaning loss.
 
 ### Introspection
 
@@ -609,6 +614,9 @@ on `pagehide` and `visibilitychange`, and absolute expiry is reconstructed from
 | `writeMode`      | `'debounce'`    | `'debounce'` waits `debounceMs`; `'immediate'` flushes on the next task while still coalescing the current one.        |
 | `onError`        | `console.error` | Receives failures **nobody awaited** (timer, pagehide, startup degrade). Awaited calls still reject.                   |
 | `onActivity`     | —               | Hydrate/flush start·finish, aborts, rotations, errors — see `PersistenceActivity`.                                     |
+| `tiered`         | `false`         | Opt in to [tiered offline storage](#tiered-offline-storage): storage is the source of truth, memory is a working set.  |
+| `maxBytes`       | —               | Tiered only: approximate byte budget for values kept in memory. `sizeHint` supplies the size of opaque values.         |
+| `maxDiskBytes`   | —               | Tiered only: budget for stored rows; after each flush expired rows go, then the oldest, until it fits.                 |
 
 The legacy spellings `flushDelayMs` and `maxRecords` still work as aliases of
 `debounceMs`/`maxEntries`; passing both spellings with different values throws.
@@ -626,9 +634,11 @@ await cache.persistence.flush(); // write pending changes now (same as cache.flu
 await cache.persistence.clear(); // empty this namespace in storage + drop queued writes — memory untouched
 await cache.persistence.hydrate(); // reload storage into memory (merge, not replace)
 cache.persistence.stats(); // { enabled, namespace, generation, pending, hydrates, restored,
-//   skipped, flushes, recordsWritten, aborted, rotations,
-//   errors, lastError, lastFlushAt, lastHydrateAt }
+//   metadata (tiered rows indexed), skipped, flushes, recordsWritten, aborted,
+//   rotations, errors, lastError, lastFlushAt, lastHydrateAt }
 await cache.persistence.rotate('user-42'); // switch session generation — see below
+await cache.persistence.estimate(); // navigator.storage.estimate() — { usage, quota } | null, never rejects
+await cache.persistence.persist(); // ask the browser to protect the origin: true | false | null
 cache.persistence.enabled; // false when persistence was never attached
 cache.persistence.generation; // the current session token ('' when unused)
 ```
@@ -760,6 +770,52 @@ IndexedDB flushes are serialised across tabs with a Web Lock where available.
 
 With the option omitted, behavior is byte-for-byte the old last-writer-wins model — no
 channel is opened and the hot path is untouched.
+
+### Tiered offline storage
+
+The default hydrates **every** stored value into memory at startup: fine for a cache of
+thousands, wrong for a dataset of millions. Tiered mode (`0.5.0-beta.4`, opt-in) flips the
+relationship — IndexedDB is the source of truth and memory is a bounded working set:
+
+```ts
+const cache = await createCache({
+  capacity: 1000,
+  persistence: {
+    namespace: 'app',
+    tiered: true, // storage is authoritative, memory holds a working set
+    maxBytes: 32 * 1024 * 1024, // byte budget for values resident in memory
+    maxDiskBytes: 256 * 1024 * 1024, // byte budget for stored rows (reclaimed after flushes)
+  },
+});
+```
+
+- **Metadata-only hydrate** — startup walks the rows' metadata and never clones a value;
+  `stats()` counts those rows as `metadata`, not `restored`. Read paths stay explicit:
+  `get()`/`query()` remain synchronous and memory-only (a miss after a cold start is
+  normal), while `getAsync()`/`queryAsync()` load from storage on demand. `query()` warns in
+  tiered mode that a bounded working set can report partial results while disk holds more.
+- **No data loss under eviction** — SIEVE still governs memory, and a dirty value is
+  buffered for the flush before it can be evicted, so a dataset far larger than `capacity`
+  survives. Opaque values need an explicit `sizeHint`: JS object sizes are not observable,
+  and the limitation is documented rather than guessed at.
+- **Invalidation reaches storage** — `invalidateTags()` and `prune()` sweep stored rows
+  too (metadata-only), and async reads refuse a tag until its sweep lands. Deletes of
+  non-resident keys remove their rows and tombstone them to peer tabs.
+- **Quota & reclamation** — `persistence.estimate()` / `persistence.persist()` wrap
+  `navigator.storage.estimate()`/`persist()` (resolving `null` where unsupported, never
+  rejecting). A flush that hits `QuotaExceededError` first reclaims — expired rows, then
+  the oldest — and retries; only a genuinely unrecoverable quota degrades to memory-only.
+  With `maxDiskBytes` set, storage is walked back inside the budget after flushes the same
+  way.
+- **Cross-tab** — tiered mode defaults the sync strategy to `'invalidate'`: tabs exchange
+  tombstones and versions, never a value payload, so a shared namespace stays the single
+  source of truth.
+
+**Scale target.** Tiered mode is designed for ~1 million rows / hundreds of megabytes —
+metadata walks are paged (500 rows at a time) and values are read one at a time, so cost
+follows the page, not the dataset. Multi-gigabyte datasets are out of scope for 0.5.0 and
+tracked for 0.7.0. Measured numbers (flush/hydrate/scan at 1k–100k records) are published in
+[the benchmark results](docs/benchmarks/RESULTS.md#050-beta4-real-indexeddb-tiered-offline-storage).
 
 ## Devtools
 

@@ -123,6 +123,11 @@ The snapshot then skips its own entry rows (`noEntries: true`) and supplies only
 persistence counters. Adapters without `scan()` keep working unchanged — the panel falls
 back to the bounded snapshot and hides the "Load more" control.
 
+This is also what makes a **tiered** cache (`persistence: { tiered: true }`) cheap to
+inspect: its startup hydrate is metadata-only, so `stats().metadata` counts indexed rows
+while `restored` stays `0`, and the entry table pages the same rows through `scan()` without
+ever loading values it does not display.
+
 ## Testing
 
 Three layers, run together by `pnpm --filter @blaze-cache/devtools-react test`:
