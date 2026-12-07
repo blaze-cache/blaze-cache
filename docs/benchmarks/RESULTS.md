@@ -132,8 +132,9 @@ blaze's flush builds `PersistedRecord`s from live wasm entries, reconciles rows 
 on its own, and commits through one `write()` call. The rivals copy references into a
 `Map`-backed queue. In Node there is no IndexedDB, so both sides use an in-memory
 `CachePersistence` adapter; the browser workspace runs the same code path, but the published
-browser numbers also use the in-memory adapter so the two columns stay comparable. A
-real-IDB flush/hydration run is the natural follow-up once the browser harness is on CI.
+browser numbers also use the in-memory adapter so the two columns stay comparable. The run
+that actually touches disk is published separately below, because those figures are not on the
+same scale as anything in this table.
 
 ## Reading the spread
 
@@ -277,6 +278,57 @@ single-tag case without evidence from the matrix that the `Vec<String>` copy is 
 Stage 2 drop-log drain already carries ids cheaply. Both were left alone rather than adding
 work for a hypothetical win. Overall the gate is met narrowly on the headline only — this is a
 tuning stage, not an unqualified speed claim.
+
+## 0.5.0-beta.4: real IndexedDB (tiered offline storage)
+
+`pnpm bench:browser -- --idb --idb-records=N --samples=S` drives the built-in IndexedDB
+adapter in a real Chrome — rows go to disk, the hydrate reads them back, and nothing is
+swapped for an in-memory stand-in. Each configuration runs `S` timed passes, each against
+its own freshly-created database (a leftover one would make hydration look instant), and the
+table reports the **median** with the same `(max − min) / median` spread the Node suite
+publishes. Every pass must restore exactly `N` rows and no scan row may carry a value — the
+metadata-only contract of `persistence.scan()` is asserted inside the benchmark, not just in
+the tests.
+
+Hardware: **Apple M2, 8 GB RAM, macOS 27.2.1**, `HeadlessChrome/158.0.8127.108` (Chrome 158),
+object payloads, `writeMode: 'immediate'`. Median of 7 passes (5 for the 100 000-row run):
+
+| Records | writes (`set`) |      flush (commit) |                   hydrate (new cache) | scan (100 metadata rows) |
+| ------: | -------------: | ------------------: | ------------------------------------: | -----------------------: |
+|   1 000 |   0.4 ms ±975% |     **87.2 ms** ±6% |      **38.9 ms** ±7% — 1 000 restored |              3.8 ms ±71% |
+|  10 000 |   3.0 ms ±887% |    **969.3 ms** ±6% |   **381.7 ms** ±12% — 10 000 restored |              5.4 ms ±33% |
+| 100 000 |   39.9 ms ±46% | **15 105.6 ms** ±6% | **3 974.9 ms** ±4% — 100 000 restored |            978.7 ms ±15% |
+
+How to read it:
+
+- **Flush is the expensive, and correctly expensive, part** — a commit grows with the record
+  count (~97 µs/row at 100 k), and the tight ±6% spread across all three sizes says the number
+  is stable, not lucky. Writes and hydrate are percent-spread against sub-millisecond medians
+  at 1 000 rows, where the spread is dominated by timer and GC noise; trust the absolute
+  milliseconds there, not the percentage.
+- **Hydrate is what tiered mode exists to avoid.** A non-tiered hydrate restores _every_ row
+  into memory — 4 s and a capacity-sized working set at 100 000 records. The tiered hydrate
+  walks the same rows as metadata only (counted in `persistence.stats().metadata`) and loads
+  values on demand via `getAsync()`/`queryAsync()`, so its cost is the walk, not the restore,
+  and memory stays bounded by `maxBytes` regardless of dataset size.
+- **Scan pages stay flat until the namespace does not.** `scan(..., { limit: 100 })` reads
+  metadata without touching a value; the jump at 100 000 is the walk of a much larger store,
+  which is why reclamation (`maxDiskBytes`) and tag sweeps page in 500-row chunks instead of
+  scanning the whole namespace at once.
+- **Scale target.** These runs anchor the 0.5.0 target of ~1M rows / hundreds of MB for the
+  tiered mode (where only metadata is walked); multi-gigabyte datasets are explicitly out of
+  scope and tracked for 0.7.0.
+
+The Node gate also grew a **tiered hot-path row**: `blaze-cache + tiered` now runs inside
+`mixed-90-10` and `full-featured` (with the same `MemoryPersistence` stand-in the
+persistence rows use, so the tiered _bookkeeping_ is what gets timed). On this machine's
+`--quick` run the tiered row costs **279.0 vs 116.3 ns/op** on `mixed-90-10` and **360.5 vs
+169.4 ns/op** on `full-featured` — roughly 2.4× the plain blaze row, the price of stashing
+every `set` for a memory-independent flush plus resident-byte accounting. Tiered mode is
+opt-in (`persistence.tiered` defaults to `false`), so that premium is paid only by callers
+who turn it on; the gate exists to catch it _regressing further_, not to hold it at parity.
+Its rows live in
+[`baseline.node.json`](../../benchmarks/results/baseline.node.json).
 
 ## Framework cache stores (Node, cache-store microbenchmark only)
 
