@@ -47,9 +47,13 @@ jobs:
       # pnpm's version comes from `packageManager` in package.json — nothing to pin twice.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # Node 24, not 22: node 22's V8 aborts with a lazy-deopt "unreachable code" fatal
+      # around wasm-bindgen externrefs once tiered storage creates and disposes a few
+      # caches (reproducible in benchmarks/cache's harness tests); node 24 runs the same
+      # suites clean. `engines` allows >= 20, so 24 is a supported runtime.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       # Builds the wasm crate: every package test runs against `packages/core/pkg`.
@@ -206,7 +210,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install Rust (stable, per rust-toolchain.toml)
@@ -252,7 +256,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install Rust (stable, per rust-toolchain.toml)
