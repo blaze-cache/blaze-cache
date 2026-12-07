@@ -322,8 +322,8 @@ How to read it:
 The Node gate also grew a **tiered hot-path row**: `blaze-cache + tiered` now runs inside
 `mixed-90-10` and `full-featured` (with the same `MemoryPersistence` stand-in the
 persistence rows use, so the tiered _bookkeeping_ is what gets timed). On this machine's
-`--quick` run the tiered row costs **279.0 vs 116.3 ns/op** on `mixed-90-10` and **360.5 vs
-169.4 ns/op** on `full-featured` — roughly 2.4× the plain blaze row, the price of stashing
+`--quick` run the tiered row costs **266.0 vs 111.8 ns/op** on `mixed-90-10` and **349.4 vs
+173.7 ns/op** on `full-featured` — roughly 2–2.4× the plain blaze row, the price of stashing
 every `set` for a memory-independent flush plus resident-byte accounting. Tiered mode is
 opt-in (`persistence.tiered` defaults to `false`), so that premium is paid only by callers
 who turn it on; the gate exists to catch it _regressing further_, not to hold it at parity.
