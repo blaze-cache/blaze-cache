@@ -345,18 +345,10 @@ describe('live: six integrations, one shared cache', () => {
       await whenStored(cache, 6);
       assert.equal(cache.size(), 6, 'one entry per integration on the shared cache');
 
+      // Purge first, re-read after: a MISS re-stores its own entry (in a detached task),
+      // so an interleaved re-read silently moves every absolute count below.
       cache.invalidateTags('axios');
       assert.equal(cache.size(), 5, 'only axios’s entry was purged');
-      assert.equal(
-        (await axiosApi.get(REPO)).headers.get('x-blaze-cache'),
-        'MISS',
-        'axios pays the network again',
-      );
-      assert.equal(
-        (await fetchWrap(REPO)).headers.get('x-blaze-cache'),
-        'HIT',
-        'the untouched integrations keep replaying',
-      );
 
       cache.invalidateTags('swr');
       assert.equal(cache.size(), 4, 'only swr’s envelope was purged');
@@ -368,6 +360,14 @@ describe('live: six integrations, one shared cache', () => {
       assert.equal((await fetchWrap(REPO)).headers.get('x-blaze-cache'), 'HIT');
       assert.equal((await ofetchApi.raw(REPO)).headers.get('x-blaze-cache'), 'HIT');
       assert.equal((await kyApi.get(REPO)).headers.get('x-blaze-cache'), 'HIT');
+
+      // axios re-reads last: its entry is gone, so it pays the network again — and the
+      // entry it re-stores lands after the final size assertion.
+      assert.equal(
+        (await axiosApi.get(REPO)).headers.get('x-blaze-cache'),
+        'MISS',
+        'axios pays the network again',
+      );
     },
   );
 });
