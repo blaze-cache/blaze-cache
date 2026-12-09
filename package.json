@@ -1,7 +1,7 @@
 {
   "name": "blaze-cache-monorepo",
   "private": true,
-  "version": "0.5.0-beta.4",
+  "version": "0.5.0-rc.1",
   "type": "module",
   "packageManager": "pnpm@11.0.4",
   "engines": {
@@ -32,6 +32,7 @@
     "bench:ci": "pnpm bench -- --quick --out=benchmarks/results/current.node.json > /dev/null && node scripts/compare-bench.mjs benchmarks/results/current.node.json benchmarks/results/baseline.node.json",
     "publish": "pnpm build && pnpm -r publish --no-git-checks",
     "publish:beta": "pnpm build && pnpm -r publish --tag beta --no-git-checks",
+    "publish:rc": "pnpm build && pnpm -r publish --tag rc --no-git-checks",
     "push:no-verify": "git push --no-verify origin HEAD",
     "lint": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && pnpm typecheck && pnpm lint:js && pnpm format:check",
     "lint:js": "eslint .",
