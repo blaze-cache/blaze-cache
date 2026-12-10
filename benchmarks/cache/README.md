@@ -1,11 +1,11 @@
 # Cache benchmark
 
-How fast is `@blaze-cache/core` — really — against the caches you would otherwise reach for:
-the native [`Map`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Map),
-[`quick-lru`](https://github.com/sindresorhus/quick-lru),
-[`lru-cache`](https://github.com/isaacs/node-lru-cache), and the LRU/TTL/tag stack you would
-write by hand? The same suite runs in Node and, via [`../browser/`](../browser/), in a real
-browser. Published numbers and methodology live in
+How fast is `@blaze-cache/core` — really — and how does each release compare with the one
+before it? This suite times blaze **against previous versions of itself**: every row is a
+blaze configuration, never another library, and a release A/B runs the same suite on two
+trees (the previous release in a temporary worktree, the current one here) and diffs the
+rows. The same suite runs in Node and, via [`../browser/`](../browser/), in a real browser.
+Published numbers and methodology live in
 [`docs/benchmarks/RESULTS.md`](../../docs/benchmarks/RESULTS.md).
 
 ## Run it
@@ -28,28 +28,21 @@ spread column gets noisier.
 
 ## What is compared
 
-Each scenario picks three or four of these.
+Each scenario picks the blaze configuration(s) relevant to it:
 
-| Adapter                          | Store                                   | Eviction                 | TTL                        | Tags                       |
-| -------------------------------- | --------------------------------------- | ------------------------ | -------------------------- | -------------------------- |
-| `Map`                            | native `Map`                            | **none** — grows forever | none                       | none                       |
-| `QuickLRU`                       | `quick-lru` v8                          | LRU at `maxSize`         | built-in `maxAge`          | none                       |
-| `lru-cache`                      | `lru-cache` v11                         | LRU at `max`             | built-in `ttl`             | none                       |
-| `Map + LRU`                      | `Map` + one layer you would write       | hand-rolled LRU          | none                       | none                       |
-| `Map + LRU + TTL + tags`         | `Map` + three layers you would write    | hand-rolled LRU          | hand-rolled deadline check | key→tags / tag→keys mirror |
-| `QuickLRU + tag index`           | `quick-lru` + one layer you would write | LRU                      | built-in `maxAge`          | the same mirror            |
-| `lru-cache + tag index`          | `lru-cache` + one layer you would write | LRU                      | built-in `ttl`             | the same mirror            |
-| `blaze-cache`                    | Rust core, through wasm                 | SIEVE at `capacity`      | built-in                   | built-in                   |
-| `blaze-cache + persistence`      | core + real write-through layer         | SIEVE                    | built-in                   | built-in                   |
-| `Map`/`QuickLRU + written queue` | a store + hand-rolled pending writes    | as the store             | as the store               | none                       |
+| Adapter                     | Store                                          | When it runs                                           |
+| --------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
+| `blaze-cache`               | Rust core, through wasm                        | every scenario — the row every A/B compares            |
+| `blaze-cache + tiered`      | core + tiered offline-storage bookkeeping      | `mixed-90-10`, `full-featured` (the feature scenarios) |
+| `blaze-cache + persistence` | core + real write-through layer                | `persistence-flush`, `hydration`                       |
+| `blaze-cache (js storage)`  | opt-in JS-authoritative mode (`storage: 'js'`) | `--stage2` only                                        |
+| `blaze-cache (bytes)`       | opt-in zero-copy byte value path               | `--stage2` only, bytes payloads                        |
 
-The hand-written wrappers exist so that a store without a feature still has to _do the work_
-of that feature — otherwise blaze would be timed doing work its rivals never attempted, or
-spared it, and neither comparison means anything. The stacked `Map` row is the point of the
-exercise: **it is the cache you would otherwise write and then own**. QuickLRU and lru-cache get
-their LRU and their deadline natively, so a hand-rolled stand-in is never put up against a
-built-in; they are wrapped only for the tag mirror. Every adapter is a one-call-deep class
-wrapper, so none gets to skip a method call the others pay.
+The tiered row exists so the offline-storage bookkeeping added in 0.5.0 is measured beside
+plain blaze on the identical load — the gap between the two rows is exactly that
+bookkeeping, and `bench:ci` gates it against regressing further. Where a scenario has a
+single adapter its `vs best` column reads `1.00x`; the column only carries information in
+the two-variant scenarios.
 
 ## Payload matrix
 
@@ -66,83 +59,73 @@ is wrong. The published matrix shows exactly that — see
 
 Ten: three diagnostics, one control, the headline, five scenario types added in Stage 1.
 `overwrite`, `get-with-ttl` and `set-with-tags` were folded into the headline — they measured
-TTL and tags _in isolation_, where a rival can look cheap because nothing else is being asked
-of it, and their story is now told by the control/headline pair.
+TTL and tags _in isolation_, and their story is now told by the control/headline pair.
 
-| Scenario                 | Adapters                                            | What it measures                                                          |
-| ------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------- |
-| `fill`                   | Map, QuickLRU, lru-cache, blaze                     | cold insert of `capacity` distinct keys                                   |
-| `get-hit`                | as above                                            | random reads over the resident set                                        |
-| `get-miss`               | as above                                            | reads from a disjoint namespace, against a full cache                     |
-| `mixed-90-10`            | as above                                            | 90/10 hot-read/cold-write under pressure — **the control**                |
-| `full-featured`          | Map stack, QuickLRU + tags, lru-cache + tags, blaze | the same load plus TTL, tags and periodic invalidation — **the headline** |
-| `ttl-churn`              | the three full-featured stacks                      | lazy expiry reclamation on every read                                     |
-| `eviction-pressure`      | Map + LRU, QuickLRU, lru-cache, blaze               | a reclaim on every write into a full cache                                |
-| `tag-invalidation-scale` | the three full-featured stacks                      | a 128-tag index under a background read load                              |
-| `persistence-flush`      | blaze + persistence, Map/QuickLRU + queue           | a whole 10 000-record flush (reported per record)                         |
-| `hydration`              | as above                                            | restoring 10 000 stored records (reported per record)                     |
+| Scenario                 | Adapters              | What it measures                                                          |
+| ------------------------ | --------------------- | ------------------------------------------------------------------------- |
+| `fill`                   | blaze                 | cold insert of `capacity` distinct keys                                   |
+| `get-hit`                | blaze                 | random reads over the resident set                                        |
+| `get-miss`               | blaze                 | reads from a disjoint namespace, against a full cache                     |
+| `mixed-90-10`            | blaze, blaze + tiered | 90/10 hot-read/cold-write under pressure — **the control**                |
+| `full-featured`          | blaze, blaze + tiered | the same load plus TTL, tags and periodic invalidation — **the headline** |
+| `ttl-churn`              | blaze                 | lazy expiry reclamation on every read                                     |
+| `eviction-pressure`      | blaze                 | a reclaim on every write into a full cache                                |
+| `tag-invalidation-scale` | blaze                 | a 128-tag index under a background read load                              |
+| `persistence-flush`      | blaze + persistence   | a whole 10 000-record flush (reported per record)                         |
+| `hydration`              | blaze + persistence   | restoring 10 000 stored records (reported per record)                     |
 
 The persistence pair is async: one timed operation is the whole batch, divided by the record
 count so its `ns/op` is comparable to the point operations. blaze uses its real write-through
-layer over an in-memory `CachePersistence` adapter; the rivals use an equivalent hand-rolled
-pending-write queue over the same store. Node has no IndexedDB.
+layer over an in-memory `CachePersistence` adapter; Node has no IndexedDB.
 
 ## Results
 
 Published numbers for Node **and** headless Chrome, across all five payload sizes and both value
 representations, are in [`docs/benchmarks/RESULTS.md`](../../docs/benchmarks/RESULTS.md), with
-the raw JSON in [`../results/`](../results/). The headline is reported next to its
-feature-equivalent control table, and the boundary-crossing caveat is stated explicitly — there
-is no unqualified "faster than JS" claim. In short: blaze is roughly on par with the three
-layers you would write yourself (faster on Node reads, slightly slower in the browser) and
-pays a clear write-path premium against native LRU libraries.
+the raw JSON in [`../results/`](../results/). The published comparisons are **version A/Bs**
+— `0.5.0-rc.1` vs `0.4.0` is the current one — run on one machine with the previous release
+built in a temporary worktree and measured alternately with the current tree. Numbers move
+with the machine, so cross-version claims only ever come from a same-machine A/B; there is no
+"faster than library X" claim anywhere in this suite by design.
 
 ## Browser and CI
 
 `pnpm bench:browser` (from the repo root) starts Vite, drives headless Chrome with Playwright
 and runs **this exact suite** — same harness, same probes, same scenarios — through the browser
 adapter registry, where blaze fetches its own wasm asset over HTTP. Node suites remain the CI
-regression gate. `pnpm bench:ci` runs `--quick` (5 samples × 60 ms), compares each row against
-[`../results/baseline.node.json`](../results/baseline.node.json) after normalising by its
-scenario's median, trimming single-sample outliers and allowing for the remaining spread, and
-fails any regression above 20%. In CI the baseline is regenerated **from the base revision on
-the same runner** before the PR head is measured, so laptop-vs-hosted-runner drift cannot fail a
-PR; the checked-in file is the local convenience baseline.
+regression gate. `pnpm bench:ci` runs `--quick` (5 samples × 60 ms), compares each row's raw
+ns/op against [`../results/baseline.node.json`](../results/baseline.node.json) — lower
+quartile of the samples, with a spread-scaled allowance — and fails any regression above 20%.
+There are no rival adapters left to normalise by, so the checked-in baseline is only
+meaningful on the machine that produced it: refresh it deliberately when the workload
+changes. In CI the baseline is instead regenerated **from the base revision on the same
+runner** before the PR head is measured, so laptop-vs-hosted-runner drift cannot fail a PR.
 
 ## Methodology
 
-- **Identical work, not similar work.** Every adapter in a scenario is fed the same
+- **Identical work, not similar work.** Every variant in a scenario is fed the same
   precomputed key sequence — a deterministic, pre-shuffled ring indexed with `i & mask`
   rather than `i % n`, so the modulo is a bitmask and costs the same negligible amount for
   everyone. Reads hit a random resident key, not a walk a prefetcher could make free.
 - **Calibrated batches.** A batch is doubled until it costs ~20 ms, then scaled to ~120 ms,
-  so a 30 ns `Map.get` and a 120 ns wasm round trip are measured over comparable spans
-  instead of one of them being timed by a clock noisier than the work itself.
+  so a 90 ns read and a 1.7 µs flush are measured over comparable spans instead of one of
+  them being timed by a clock noisier than the work itself.
 - **Warm-up, then median.** Three discarded batches let the JIT reach its steady tier;
   the reported figure is the median of the recorded samples, with the full range kept for
   the spread column. `prepare` runs outside the timed region, so `fill` is not charged for
   the `clear()` that makes each batch a genuine cold fill.
-- **Equivalence is asserted before anything is timed.** Each adapter is built fresh and
-  asked for its `probe` observations, which must be _deeply equal_ across all of them. A
-  missing method, an option silently ignored or an adapter storing nothing fails here,
-  loudly, rather than quietly producing a flattering number — that guard caught a real bug
-  while this suite was being written, where both wrappers read `size` as a property and
-  returned the function object itself (`function >= n` is `NaN >= n`, quietly `false`).
+- **Equivalence is asserted before anything is timed.** Each variant is built fresh and
+  asked for its `probe` observations, which must be _deeply equal_ across all of them —
+  for the two-variant scenarios that is the invariant that tiered bookkeeping does not
+  change observable behaviour. A missing method, an option silently ignored or an adapter
+  storing nothing fails here, loudly, rather than quietly producing a flattering number.
   The smoke tests include a case that _proves the guard still rejects_ an unequal pair.
-- **Every `op` returns what it read.** Not decoration: a discarded `Map.get` is a pure read
-  with an unused result, which is exactly what a compiler may delete. `mixed-90-10`
-  originally reported `Map` at **11.0 ns/op while `get-hit` reported 33.1 ns/op for an
-  identical `Map.get` — in the same run**: the loop had been optimised down to its index
-  arithmetic, with the lookup removed. Returning the value is what makes that scenario's row
-  in the table above mean anything.
-- **The hand-written tag index is told when its store drops a key.** blaze removes an
-  entry's tag membership when it evicts it, so the mirrors must too: `LruAdapter` reports
-  every key it removes, and QuickLRU's `onEvicted` — a _constructor_ option, with no way to
-  subscribe afterwards — is handed its handler at construction, which is why `quicklru-full`
-  is assembled in two steps rather than composed in one expression. Skip that link and a
-  mirror keeps rows for keys that are already gone, so `invalidateTags` would report entries
-  the store no longer holds: strictly _less_ work than blaze does, and in exactly the
-  direction a flattering benchmark would want.
+- **Every `op` returns what it read.** Not decoration: a discarded `get` is a pure read
+  with an unused result, which is exactly what a compiler may delete. A scenario once
+  reported a `Map.get` loop at **11.0 ns/op while `get-hit` reported 33.1 ns/op for an
+  identical lookup — in the same run**: the loop had been optimised down to its index
+  arithmetic, with the lookup removed. Returning the value is what makes that scenario's
+  row mean anything.
 
 ## Layout
 
@@ -153,7 +136,7 @@ PR; the checked-in file is the local convenience baseline.
 | `harness.mjs`                 | calibration, warm-up, sampling, median/spread, async pair                           |
 | `payloads.mjs`                | the 5 × 2 payload matrix and its shared-reference factory                           |
 | `scenarios.mjs`               | the ten workloads and their probes                                                  |
-| `stores.mjs`                  | the stores, plus the LRU/TTL/tag and persistence wrappers (shared with the browser) |
+| `stores.mjs`                  | the blaze adapter configurations, plus the persistence stand-in (shared w/ browser) |
 | `adapters.mjs`                | Node registry: supplies the wasm bytes read from disk                               |
 | `adapters.browser.mjs`        | browser registry: lets core fetch its own wasm asset                                |
 | `test/bench.test.mjs`         | guards the machinery (run by `pnpm -r test`)                                        |

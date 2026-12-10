@@ -1,7 +1,7 @@
 /**
  * The payload-size matrix.
  *
- * Values are stored **by reference** in blaze (and in every rival here), so the size of a
+ * Values are stored **by reference** in blaze, so the size of a
  * value must never be confused with work done on the hot path: the same handful of payload
  * objects is handed out for every key and reused across batches. What the matrix isolates is
  * therefore the cost of the *boundary crossing and bookkeeping* for a given working-set size,

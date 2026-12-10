@@ -1517,36 +1517,31 @@ update PRs for dependencies and those pins.
 ## Benchmarks
 
 `pnpm bench` runs [`benchmarks/cache/`](benchmarks/cache), which times `@blaze-cache/core`
-against `Map`, `quick-lru`, `lru-cache` and hand-rolled feature stacks over ten workloads:
-cold fill, a hit, a miss, a 90/10 mixed load, the `full-featured` headline, plus TTL churn,
-eviction pressure, tag invalidation at scale and the persistence flush/hydration pair. Before
-a single timing is taken, every adapter in a scenario must produce _deeply equal_ probe
-observations, so the adapters are provably asked the same question rather than a similar-looking
-one. `pnpm bench:browser` runs the same suites in headless Chrome through
-[`benchmarks/browser/`](benchmarks/browser), so the numbers cross the Wasm boundary in the
-actual deployment target; TanStack Query and SWR live in the separate
-[`benchmarks/framework/`](benchmarks/framework) cache-store suite.
+over ten workloads: cold fill, a hit, a miss, a 90/10 mixed load, the `full-featured`
+headline, plus TTL churn, eviction pressure, tag invalidation at scale and the persistence
+flush/hydration pair. The suite measures **blaze against the previous version of itself** —
+every row is a blaze configuration (plain, opt-in js-storage, zero-copy bytes, persistence,
+tiered), never another library. Before a single timing is taken, every variant in a scenario
+must produce _deeply equal_ probe observations, so tiered bookkeeping is provably doing the
+same work as plain blaze rather than a similar-looking one. `pnpm bench:browser` runs the
+same suites in headless Chrome through [`benchmarks/browser/`](benchmarks/browser), so the
+numbers cross the Wasm boundary in the actual deployment target.
+
+Cross-version claims come only from running the same suite on two trees back to back — the
+previous release built in a temporary worktree, measured alternately with the current tree
+on the same machine. The current published A/B is **`0.5.0-rc.1` vs `0.4.0`**: every blaze
+scenario moved between −0.9% and +7.1% in Node and −0.5% and +3.8% in the browser, inside
+the run-to-run drift of untouched control rows — no measurable hot-path cost from 0.5.0's
+features (headline `full-featured`: 169.5 → 175.3 ns/op Node, 191.5 → 190.4 ns/op browser).
 
 The published results, methodology, hardware, raw JSON and caveats are in
-[`docs/benchmarks/RESULTS.md`](docs/benchmarks/RESULTS.md). In brief, on an Apple M2 with a
-10 000-entry cache, `full-featured` at a ~1 KB payload measured (ns/op, **lower is better**):
-
-| Adapter                |      Node |  Browser |
-| ---------------------- | --------: | -------: |
-| Map + LRU + TTL + tags |     211.2 |    190.3 |
-| QuickLRU + tag index   | **109.3** | **88.2** |
-| lru-cache + tag index  |     231.3 |    100.0 |
-| blaze-cache            |     183.6 |    208.6 |
-
-The payload matrix (≤64 B → 1 MB, as structured-cloneable objects **and** `Uint8Array`) is the
-important result: payload size barely moves a hot read or a full-featured operation, because
-values are held **by reference** and are never serialised on the hot path. The residual cost is
+[`docs/benchmarks/RESULTS.md`](docs/benchmarks/RESULTS.md). The payload matrix
+(≤64 B → 1 MB, as structured-cloneable objects **and** `Uint8Array`) is the other important
+result: payload size barely moves a hot read or a full-featured operation, because values
+are held **by reference** and are never serialised on the hot path. The residual cost is
 the JS→Wasm boundary crossing itself — Stage 2 of the 0.4.0 roadmap put that cost to the test
-and neither opt-in mode beat the default on these workloads, so by-reference values remain the
-default. The honest claim is narrow: blaze replaces a stack of
-application code at roughly the same cost (faster on Node reads, about even in the browser),
-and pays a clear write-path premium against native LRU libraries whose TTL is built in.
-Numbers move with the machine — read the results page before quoting any figure.
+and neither opt-in mode beat the default on these workloads, so by-reference values remain
+the default. Numbers move with the machine — read the results page before quoting any figure.
 
 ## Community
 

@@ -3,23 +3,31 @@
  *
  * A scenario is a fixed op (`op(adapter, i)`), an optional untimed `setup`/`prepare`, and a
  * `probe`. Every adapter in a scenario is handed the **same precomputed key sequence** — a
- * deterministic, pre-shuffled ring — so the three are fed identical work rather than each
+ * deterministic, pre-shuffled ring — so each variant is fed identical work rather than each
  * one's own idea of "random". The index step is `i & mask` on a power-of-two ring instead
  * of `i % n`: cheaper, and identically cheaper for everyone.
  *
- * `probe` is the fairness guarantee. It runs on a freshly built adapter, before any timing,
- * and returns observations that the runner requires to be **deeply equal across adapters**.
- * A missing method, a mis-wired option or an adapter silently storing nothing would surface
- * there as a failed assertion instead of as a suspicious-looking benchmark result.
+ * The suite measures **blaze against previous versions of blaze** — never against other
+ * libraries. Each scenario therefore runs only blaze configurations (plain blaze, and the
+ * tiered/persistence variants where the feature applies); a release A/B runs this same suite
+ * on two trees (the previous release in a worktree, the current one here) and compares the
+ * rows, which is what makes a number like "0.5.0-rc.1 vs 0.4.0" honest.
+ *
+ * `probe` is the correctness guarantee. It runs on a freshly built adapter, before any
+ * timing, and returns observations that the runner requires to be **deeply equal across
+ * every adapter in the scenario**. With more than one variant (plain vs tiered) that
+ * equality is the invariant that tiered bookkeeping does not change observable behaviour;
+ * a missing method or an adapter silently storing nothing would surface there as a failed
+ * assertion instead of as a suspicious-looking benchmark result.
  *
  * `mixed-90-10` and `full-featured` run the **same load plan** and differ only in that the
  * latter puts a deadline and a tag on each write and retires a tag periodically. Their gap is
  * the price of TTL, tags and invalidation on that load. `full-featured` stays the headline.
  *
- * Five further scenarios answer the gaps the framework suite called out (TTL churn, eviction
- * pressure, tag invalidation at scale, persistence flush, hydration). The persistence pair is
- * async: one timed op is a whole `capacity`-record flush/restore and `divisor` normalises it to
- * a per-record figure, so it can share the median/spread harness with the point operations.
+ * Five further scenarios cover TTL churn, eviction pressure, tag invalidation at scale and
+ * the persistence pair. The persistence pair is async: one timed op is a whole `capacity`-
+ * record flush/restore and `divisor` normalises it to a per-record figure, so it can share
+ * the median/spread harness with the point operations.
  *
  * Payload size is supplied by the caller as a `valueFor(index)` factory from `payloads.mjs`.
  * The factory hands out a small pool of shared references — blaze stores values by reference,
@@ -166,7 +174,7 @@ export function buildScenarios(options = {}) {
       id: 'fill',
       category: 'diagnostic',
       title: 'insert `capacity` distinct keys into an empty cache',
-      adapters: ['map', 'quicklru', 'lrucache', 'blaze'],
+      adapters: ['blaze'],
       notes: [
         'One batch is one cold fill. The clear that makes it repeatable runs outside the timed region, so no adapter is charged for emptying itself.',
         sizeNote,
@@ -190,9 +198,9 @@ export function buildScenarios(options = {}) {
       id: 'get-hit',
       category: 'diagnostic',
       title: 'read a key that is present',
-      adapters: ['map', 'quicklru', 'lrucache', 'blaze'],
+      adapters: ['blaze'],
       notes: [
-        'Random reads over the resident set. Map does no bookkeeping; QuickLRU promotes on every hit; blaze sets SIEVE’s visited bit — each library paying what its policy requires.',
+        'Random reads over the resident set — blaze sets SIEVE’s visited bit on every hit.',
         sizeNote,
       ],
       setup: fill,
@@ -212,9 +220,9 @@ export function buildScenarios(options = {}) {
       id: 'get-miss',
       category: 'diagnostic',
       title: 'read a key that was never written',
-      adapters: ['map', 'quicklru', 'lrucache', 'blaze'],
+      adapters: ['blaze'],
       notes: [
-        'The cache is full but every read comes from a disjoint namespace — all three pay for a lookup that finds nothing.',
+        'The cache is full but every read comes from a disjoint namespace — a lookup that finds nothing.',
         sizeNote,
       ],
       setup: fill,
@@ -234,10 +242,11 @@ export function buildScenarios(options = {}) {
       id: 'mixed-90-10',
       category: 'control',
       title: '90% reads / 10% writes under capacity pressure',
-      adapters: ['map', 'quicklru', 'lrucache', 'blaze', 'blaze-tiered'],
+      adapters: ['blaze', 'blaze-tiered'],
       notes: [
         'The control for `full-featured`: same load plan, no deadline and no tags on the writes.',
-        'Reads from a hot half, writes to a cold half of a `2 × capacity` key space, so the bounded caches evict continuously while Map keeps everything.',
+        'Reads from a hot half, writes to a cold half of a `2 × capacity` key space, so the bounded cache evicts continuously.',
+        'The tiered row runs the identical load with the 0.5.0 offline-storage bookkeeping on — the gap between the two rows is that bookkeeping.',
         sizeNote,
       ],
       setup: fill,
@@ -262,11 +271,10 @@ export function buildScenarios(options = {}) {
       id: 'full-featured',
       category: 'headline',
       title: 'the same load, with TTL and tags on every write',
-      adapters: ['map-full', 'quicklru-full', 'lrucache-full', 'blaze', 'blaze-tiered'],
+      adapters: ['blaze', 'blaze-tiered'],
       notes: [
         'The headline: what does a bounded, expiring, tag-invalidatable cache cost?',
         `Identical to \`mixed-90-10\` except each write carries a one-hour deadline and one of ${TAG_COUNT} tags, and a tag is retired every ${cycle} iterations.`,
-        'Map is given a hand-written LRU, deadline and tag index; QuickLRU supplies its own LRU and `maxAge` and is wrapped only for tags; blaze does all three in wasm.',
         sizeNote,
       ],
       setup: fill,
@@ -305,11 +313,11 @@ export function buildScenarios(options = {}) {
       id: 'ttl-churn',
       category: 'lifetime',
       title: 'TTL-expiry-heavy churn: every read reclaims a lapsed entry',
-      adapters: ['map-full', 'quicklru-full', 'lrucache-full', 'blaze'],
+      adapters: ['blaze'],
       async: true,
       notes: [
         'Each untimed batch fills the cache with 1 ms deadlines and lets them lapse; the timed reads then do the lazy reclamation a synchronous cache must perform on access.',
-        'The two rivals expire with a hand-rolled deadline check and QuickLRU’s native `maxAge` respectively; blaze reclaims inside the Rust core and reports the drop through its log.',
+        'blaze reclaims inside the Rust core and reports the drop through its log.',
         sizeNote,
       ],
       prepare: async (adapter) => {
@@ -334,10 +342,9 @@ export function buildScenarios(options = {}) {
       id: 'eviction-pressure',
       category: 'lifetime',
       title: 'a full cache evicts on every write',
-      adapters: ['map-lru', 'quicklru', 'lrucache', 'blaze'],
+      adapters: ['blaze'],
       notes: [
         'Each batch is one full-cache fill followed by `capacity` writes to a disjoint namespace, so every single write has to reclaim a slot.',
-        'All three adapters are bounded here (Map + a hand-rolled LRU, QuickLRU, blaze): an unbounded Map would be doing strictly less work and its row belongs in the diagnostic table only.',
         sizeNote,
       ],
       setup: fill,
@@ -363,10 +370,10 @@ export function buildScenarios(options = {}) {
       id: 'tag-invalidation-scale',
       category: 'features',
       title: 'invalidation across a large tag index',
-      adapters: ['map-full', 'quicklru-full', 'lrucache-full', 'blaze'],
+      adapters: ['blaze'],
       notes: [
         `A full cache spread over ${SCALE_TAG_COUNT} tags, retired every ${scaleCycle} iterations against a background of reads — the index, not the individual delete, is under test.`,
-        'The hand-rolled mirror keeps both key→tags and tag→keys in step, including on eviction; blaze maintains both indexes in wasm.',
+        'blaze maintains both sides of the index (key→tags and tag→keys) in wasm, including on eviction.',
         sizeNote,
       ],
       setup: (adapter) => {
@@ -408,13 +415,13 @@ export function buildScenarios(options = {}) {
       id: 'persistence-flush',
       category: 'persistence',
       title: 'flush a full cache of dirty records to storage',
-      adapters: ['blaze-persist', 'map-persist', 'quicklru-persist'],
+      adapters: ['blaze-persist'],
       async: true,
       opsPerBatch: 1,
       divisor: capacity,
       notes: [
         'One timed op is a whole `capacity`-record flush; `ns/op` is normalised to **per record** so it can be read beside the point operations.',
-        'blaze uses its real write-through layer (debounce + reconciliation + one batched write) over an in-memory `CachePersistence`; the rivals use a hand-rolled pending-write queue over the same store. Node has no IndexedDB; the browser workspace runs the same scenario against real IDB-backed storage.',
+        'blaze uses its real write-through layer (debounce + reconciliation + one batched write) over an in-memory `CachePersistence` stand-in. Node has no IndexedDB; the browser workspace runs the same scenario against real IDB-backed storage.',
         sizeNote,
       ],
       prepare: async (adapter) => {
@@ -440,13 +447,13 @@ export function buildScenarios(options = {}) {
       id: 'hydration',
       category: 'persistence',
       title: 'restore a full cache from storage',
-      adapters: ['blaze-persist', 'map-persist', 'quicklru-persist'],
+      adapters: ['blaze-persist'],
       async: true,
       opsPerBatch: 1,
       divisor: capacity,
       notes: [
         'One timed op restores `capacity` stored records into a cleared cache; `ns/op` is per restored record.',
-        'Storage is seeded directly (bypassing the write path) so the number measures hydration alone. blaze uses `cache.persistence.hydrate()`; the rivals read the same rows and repopulate their stores.',
+        'Storage is seeded directly (bypassing the write path) so the number measures hydration alone; blaze uses `cache.persistence.hydrate()`.',
         sizeNote,
       ],
       prepare: async (adapter) => {
