@@ -14,7 +14,7 @@
     "@blaze-cache/core": "workspace:*",
     "@blaze-cache/devtools": "workspace:*",
     "@blaze-cache/devtools-react": "workspace:*",
-    "lru-cache": "^11.5.3",
+    "lru-cache": "^11.5.4",
     "quick-lru": "^8.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
