@@ -1,6 +1,7 @@
 # Blaze Cache — published benchmark results
 
-**Suite:** `0.4.0-beta.3` Stage 1 · **Generated:** 2026-11-20 · **Baseline:** `0.4.0-beta.2`
+**Suite:** `0.4.0-beta.3` Stage 1 · **Generated:** 2026-11-20 · **Baseline:** `0.4.0-beta.2` ·
+**Latest:** `0.5.0-rc.1` vs `0.4.0` same-machine A/B — 2026-12-10
 
 These are the numbers Stage 1 exists to produce: the same ten scenarios, five payload sizes
 and two value representations in **both Node and a real browser**, with the raw machine-readable
@@ -34,6 +35,11 @@ environment block):
 - [`browser-matrix-bytes.json`](../../benchmarks/results/browser-matrix-bytes.json)
 - [`baseline.node.json`](../../benchmarks/results/baseline.node.json) — the checked-in CI gate baseline (`--quick`)
 - [`framework.json`](../../benchmarks/results/framework.json) — TanStack Query / SWR / blaze cache-store comparison (Node)
+- [`rc1-vs-040-node-040.json`](../../benchmarks/results/rc1-vs-040-node-040.json),
+  [`rc1-vs-040-node-rc1.json`](../../benchmarks/results/rc1-vs-040-node-rc1.json),
+  [`rc1-vs-040-browser-040.json`](../../benchmarks/results/rc1-vs-040-browser-040.json) and
+  [`rc1-vs-040-browser-rc1.json`](../../benchmarks/results/rc1-vs-040-browser-rc1.json) — the
+  `0.5.0-rc.1` vs `0.4.0` A/B (pooled, two interleaved runs per side)
 
 Reproduce: `pnpm bench -- --matrix` and `pnpm bench:browser -- --matrix` (add
 `--payload-kind=bytes` for the typed-array half). Both accept `--json`.
@@ -329,6 +335,69 @@ opt-in (`persistence.tiered` defaults to `false`), so that premium is paid only 
 who turn it on; the gate exists to catch it _regressing further_, not to hold it at parity.
 Its rows live in
 [`baseline.node.json`](../../benchmarks/results/baseline.node.json).
+
+## 0.5.0-rc.1 vs 0.4.0: same-machine A/B (Node and browser)
+
+Did the 0.5.0 line — the devtools registry, the typed query engine, tiered offline storage
+and a beta cycle of fixes — cost anything on the default hot path? The committed `v0.4.0`
+tree (`ea159da`) was built in a temporary worktree and measured **alternately** with the
+`0.5.0-rc.1` tree on the same machine: two interleaved `--quick` runs per side (A/B/A/B),
+small payload, object values, capacity 10 000, Node v24.5.0 and headless Chrome 159. The
+two runs on each side are pooled, so every figure below is the median of 10 recorded
+batches. Raw outputs:
+[`rc1-vs-040-node-040.json`](../../benchmarks/results/rc1-vs-040-node-040.json),
+[`rc1-vs-040-node-rc1.json`](../../benchmarks/results/rc1-vs-040-node-rc1.json),
+[`rc1-vs-040-browser-040.json`](../../benchmarks/results/rc1-vs-040-browser-040.json) and
+[`rc1-vs-040-browser-rc1.json`](../../benchmarks/results/rc1-vs-040-browser-rc1.json).
+Reproduce the gate with
+`node scripts/compare-bench.mjs benchmarks/results/rc1-vs-040-node-rc1.json benchmarks/results/rc1-vs-040-node-040.json`
+(the browser pair likewise).
+
+**Harness parity makes the comparison honest.** `benchmarks/cache/adapters.mjs` and the
+Node runner are byte-identical between the two tags; the only changes touching the shared
+path are a null-check cache-creation hook (untimed — `prepare()` runs outside the timed
+region) and the added `blaze-tiered` rows. The 38 matched rows are the same work in the
+same wrapper.
+
+`ns/op` (blaze rows, median of pooled samples — lower is better):
+
+| Scenario                 | Node 0.4.0 | Node rc.1 |     Δ | Browser 0.4.0 | Browser rc.1 |     Δ |
+| ------------------------ | ---------: | --------: | ----: | ------------: | -----------: | ----: |
+| `fill`                   |      125.1 |     134.0 | +7.1% |         107.9 |        108.6 | +0.6% |
+| `get-hit`                |       97.0 |      97.4 | +0.4% |          84.3 |         83.9 | −0.5% |
+| `get-miss`               |       79.4 |      78.8 | −0.7% |          63.7 |         65.9 | +3.3% |
+| `mixed-90-10`            |      111.0 |     109.9 | −0.9% |         107.0 |        109.7 | +2.6% |
+| `full-featured`          |      169.5 |     175.3 | +3.4% |         191.5 |        190.4 | −0.5% |
+| `ttl-churn`              |      105.9 |     105.9 | +0.1% |          84.8 |         87.7 | +3.4% |
+| `eviction-pressure`      |      228.0 |     233.9 | +2.6% |         206.6 |        211.0 | +2.2% |
+| `tag-invalidation-scale` |       62.4 |      61.9 | −0.7% |          52.7 |         52.6 | −0.3% |
+| `persistence-flush`      |    1.59 µs |   1.62 µs | +1.8% |       1.32 µs |      1.37 µs | +3.8% |
+| `hydration`              |      137.5 |     139.8 | +1.6% |         122.3 |        124.1 | +1.5% |
+
+`persistence-flush` is per record; every other row is per op.
+
+**Verdict: flat — no measurable hot-path cost from 0.5.0's features.**
+
+- **Node:** every blaze scenario sits between −0.9% and +7.1%; the 28 control rows (Map,
+  QuickLRU, lru-cache and their composites) moved median **+0.2%**, ranging −5.0% to
+  +12.5%. The worst blaze row (`fill`, +7.1%) is inside that control drift band.
+- **Browser:** blaze rows between −0.5% and +3.8%; controls median **−1.0%**, ranging
+  −13.1% to +11.8%.
+- **The peer-normalised gate agrees:** 38 matched rows, worst gated row **+5.7%** (Node)
+  and **+11.9%** (browser), both inside the +20% threshold — `bench:ci` passes on both
+  pairs.
+
+Single-digit deltas on rows whose _untouched control_ implementations moved by up to ±12% on
+the same machine are run-to-run drift, not signal. The honest claim is "**0.5.0-rc.1 costs
+nothing measurable on the default hot path**" — not that it is faster or slower than
+0.4.0.
+
+**Two rows are new in rc.1:** `blaze-cache + tiered` runs in `mixed-90-10` and
+`full-featured` at **260.4 / 348.5 ns/op** (Node) and **283.7 / 399.6 ns/op** (browser).
+0.4.0 has no tiered mode, so there is nothing to compare them against here — that premium
+is opt-in and already gated against
+[`baseline.node.json`](../../benchmarks/results/baseline.node.json), as the beta.4 section
+above documents.
 
 ## Framework cache stores (Node, cache-store microbenchmark only)
 
