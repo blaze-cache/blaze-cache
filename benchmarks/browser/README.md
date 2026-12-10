@@ -39,9 +39,8 @@ other than the platform default.
 
 `--devtools` mounts the real `@blaze-cache/devtools-react` panel (open, single-tab defaults)
 against the blaze caches the registry creates — one at a time, swapping as each adapter is
-built — and stamps the run `panel attached`. Rival stores have no event bus, so they are
-never observed and double as the control group for the comparison. The devtools packages
-must be built first (`pnpm build`), and the flag does not combine with `--idb`.
+built — and stamps the run `panel attached`. The devtools packages must be built first
+(`pnpm build`), and the flag does not combine with `--idb`.
 
 Run the same command with and without the flag on the same machine; the attached-vs-detached
 delta is published in [`docs/benchmarks/RESULTS.md`](../../docs/benchmarks/RESULTS.md):

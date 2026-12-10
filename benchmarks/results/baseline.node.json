@@ -28,7 +28,7 @@
       "id": "get-hit",
       "title": "read a key that is present",
       "notes": [
-        "Random reads over the resident set. Map does no bookkeeping; QuickLRU promotes on every hit; blaze sets SIEVE’s visited bit — each library paying what its policy requires.",
+        "Random reads over the resident set — blaze sets SIEVE’s visited bit on every hit.",
         "payload small/object"
       ],
       "category": "diagnostic"
@@ -37,7 +37,7 @@
       "id": "get-miss",
       "title": "read a key that was never written",
       "notes": [
-        "The cache is full but every read comes from a disjoint namespace — all three pay for a lookup that finds nothing.",
+        "The cache is full but every read comes from a disjoint namespace — a lookup that finds nothing.",
         "payload small/object"
       ],
       "category": "diagnostic"
@@ -47,7 +47,8 @@
       "title": "90% reads / 10% writes under capacity pressure",
       "notes": [
         "The control for `full-featured`: same load plan, no deadline and no tags on the writes.",
-        "Reads from a hot half, writes to a cold half of a `2 × capacity` key space, so the bounded caches evict continuously while Map keeps everything.",
+        "Reads from a hot half, writes to a cold half of a `2 × capacity` key space, so the bounded cache evicts continuously.",
+        "The tiered row runs the identical load with the 0.5.0 offline-storage bookkeeping on — the gap between the two rows is that bookkeeping.",
         "payload small/object"
       ],
       "category": "control"
@@ -58,7 +59,6 @@
       "notes": [
         "The headline: what does a bounded, expiring, tag-invalidatable cache cost?",
         "Identical to `mixed-90-10` except each write carries a one-hour deadline and one of 32 tags, and a tag is retired every 2500 iterations.",
-        "Map is given a hand-written LRU, deadline and tag index; QuickLRU supplies its own LRU and `maxAge` and is wrapped only for tags; blaze does all three in wasm.",
         "payload small/object"
       ],
       "category": "headline"
@@ -68,7 +68,7 @@
       "title": "TTL-expiry-heavy churn: every read reclaims a lapsed entry",
       "notes": [
         "Each untimed batch fills the cache with 1 ms deadlines and lets them lapse; the timed reads then do the lazy reclamation a synchronous cache must perform on access.",
-        "The two rivals expire with a hand-rolled deadline check and QuickLRU’s native `maxAge` respectively; blaze reclaims inside the Rust core and reports the drop through its log.",
+        "blaze reclaims inside the Rust core and reports the drop through its log.",
         "payload small/object"
       ],
       "category": "lifetime"
@@ -78,7 +78,6 @@
       "title": "a full cache evicts on every write",
       "notes": [
         "Each batch is one full-cache fill followed by `capacity` writes to a disjoint namespace, so every single write has to reclaim a slot.",
-        "All three adapters are bounded here (Map + a hand-rolled LRU, QuickLRU, blaze): an unbounded Map would be doing strictly less work and its row belongs in the diagnostic table only.",
         "payload small/object"
       ],
       "category": "lifetime"
@@ -88,7 +87,7 @@
       "title": "invalidation across a large tag index",
       "notes": [
         "A full cache spread over 128 tags, retired every 200 iterations against a background of reads — the index, not the individual delete, is under test.",
-        "The hand-rolled mirror keeps both key→tags and tag→keys in step, including on eviction; blaze maintains both indexes in wasm.",
+        "blaze maintains both sides of the index (key→tags and tag→keys) in wasm, including on eviction.",
         "payload small/object"
       ],
       "category": "features"
@@ -98,7 +97,7 @@
       "title": "flush a full cache of dirty records to storage",
       "notes": [
         "One timed op is a whole `capacity`-record flush; `ns/op` is normalised to **per record** so it can be read beside the point operations.",
-        "blaze uses its real write-through layer (debounce + reconciliation + one batched write) over an in-memory `CachePersistence`; the rivals use a hand-rolled pending-write queue over the same store. Node has no IndexedDB; the browser workspace runs the same scenario against real IDB-backed storage.",
+        "blaze uses its real write-through layer (debounce + reconciliation + one batched write) over an in-memory `CachePersistence` stand-in. Node has no IndexedDB; the browser workspace runs the same scenario against real IDB-backed storage.",
         "payload small/object"
       ],
       "category": "persistence"
@@ -108,7 +107,7 @@
       "title": "restore a full cache from storage",
       "notes": [
         "One timed op restores `capacity` stored records into a cleared cache; `ns/op` is per restored record.",
-        "Storage is seeded directly (bypassing the write path) so the number measures hydration alone. blaze uses `cache.persistence.hydrate()`; the rivals read the same rows and repopulate their stores.",
+        "Storage is seeded directly (bypassing the write path) so the number measures hydration alone; blaze uses `cache.persistence.hydrate()`.",
         "payload small/object"
       ],
       "category": "persistence"
@@ -117,742 +116,222 @@
   "rows": [
     {
       "scenario": "fill",
-      "adapter": "Map",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 53.54682846153846,
-      "opsPerSecond": 18675242.37627404,
-      "spread": 36.865422626409384,
-      "samples": [
-        58.07477615384615,
-        53.54682846153846,
-        51.61845692307692,
-        50.490476923076926,
-        70.23074153846154
-      ],
-      "opsPerSample": 1300000,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.9623617398183333
-    },
-    {
-      "scenario": "fill",
-      "adapter": "QuickLRU",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 51.531419,
-      "opsPerSecond": 19405636.7824841,
-      "spread": 13.808567934059793,
-      "samples": [
-        51.531419,
-        49.723161,
-        49.132294,
-        56.248045,
-        56.111671
-      ],
-      "opsPerSample": 1000000,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 1
-    },
-    {
-      "scenario": "fill",
-      "adapter": "lru-cache",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 73.20997894736843,
-      "opsPerSecond": 13659340.084210549,
-      "spread": 16.084848873061297,
-      "samples": [
-        82.54046184210526,
-        73.20997894736843,
-        72.50181578947368,
-        78.02153684210526,
-        70.76474736842106
-      ],
-      "opsPerSample": 760000,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.7038851771429491
-    },
-    {
-      "scenario": "fill",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 129.6826558139535,
-      "opsPerSecond": 7711131.405533745,
-      "spread": 4.521477491512272,
+      "nsPerOp": 129.13551086956522,
+      "opsPerSecond": 7743803.337023704,
+      "spread": 4.235954697740428,
       "samples": [
-        131.7155976744186,
-        128.71366976744187,
-        128.17848604651164,
-        129.6826558139535,
-        134.04205813953487
+        133.3857847826087,
+        129.35805434782608,
+        128.7732760869565,
+        127.91566304347826,
+        129.13551086956522
       ],
-      "opsPerSample": 430000,
+      "opsPerSample": 460000,
       "divisor": 1,
       "sink": 0,
-      "relative": 0.3973655434226183
-    },
-    {
-      "scenario": "get-hit",
-      "adapter": "Map",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 32.27351794190504,
-      "opsPerSecond": 30985156.368762817,
-      "spread": 3.004137854714882,
-      "samples": [
-        32.50427865653672,
-        32.647901357578775,
-        31.678360388037806,
-        32.27351794190504,
-        31.80403924661989
-      ],
-      "opsPerSample": 1806525,
-      "divisor": 1,
-      "sink": 12645675,
       "relative": 1
-    },
-    {
-      "scenario": "get-hit",
-      "adapter": "QuickLRU",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 87.5592274824411,
-      "opsPerSecond": 11420840.82686245,
-      "spread": 4.417127985950967,
-      "samples": [
-        90.33132857784385,
-        88.0109525453923,
-        86.46372543643447,
-        87.03222478950808,
-        87.5592274824411
-      ],
-      "opsPerSample": 674729,
-      "divisor": 1,
-      "sink": 4723103,
-      "relative": 0.3685907113373869
-    },
-    {
-      "scenario": "get-hit",
-      "adapter": "lru-cache",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 45.381713879464755,
-      "opsPerSecond": 22035307.054643884,
-      "spread": 3.787218744713259,
-      "samples": [
-        46.96219137401949,
-        46.40589263627758,
-        45.2921427677548,
-        45.24348659930426,
-        45.381713879464755
-      ],
-      "opsPerSample": 1302507,
-      "divisor": 1,
-      "sink": 9117549,
-      "relative": 0.7111568775834362
     },
     {
       "scenario": "get-hit",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 96.40527296037983,
-      "opsPerSecond": 10372876.599923898,
-      "spread": 8.004243080016924,
+      "nsPerOp": 94.9709186711545,
+      "opsPerSecond": 10529539.084091539,
+      "spread": 1.6329707368186075,
       "samples": [
-        103.34923976378082,
-        99.92555357722537,
-        96.2573769309213,
-        96.40527296037983,
-        95.63272737407819
+        96.23272328670191,
+        94.9709186711545,
+        94.90537037943774,
+        94.68187597631416,
+        95.13235542652984
       ],
-      "opsPerSample": 609942,
+      "opsPerSample": 633121,
       "divisor": 1,
-      "sink": 4269594,
-      "relative": 0.33476921905681084
-    },
-    {
-      "scenario": "get-miss",
-      "adapter": "Map",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 30.13159532189621,
-      "opsPerSecond": 33187754.89040615,
-      "spread": 1.2325083290150882,
-      "samples": [
-        30.12214720618808,
-        30.13159532189621,
-        30.11541028019465,
-        30.48678470220214,
-        30.433638175313256
-      ],
-      "opsPerSample": 1997647,
-      "divisor": 1,
-      "sink": 0,
+      "sink": 4431847,
       "relative": 1
-    },
-    {
-      "scenario": "get-miss",
-      "adapter": "QuickLRU",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 32.72780570644534,
-      "opsPerSecond": 30555057.951931752,
-      "spread": 1.8594249469160213,
-      "samples": [
-        33.168666284287596,
-        32.72780570644534,
-        32.61555214413442,
-        32.560117300403746,
-        32.87991385224423
-      ],
-      "opsPerSample": 1778340,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.9206726412446944
-    },
-    {
-      "scenario": "get-miss",
-      "adapter": "lru-cache",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 30.73471243382355,
-      "opsPerSecond": 32536500.940204017,
-      "spread": 1.8945204511469065,
-      "samples": [
-        31.12272395555315,
-        30.75379497613393,
-        30.61194360850875,
-        30.73471243382355,
-        30.54044854289317
-      ],
-      "opsPerSample": 1938945,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.9803766795207229
     },
     {
       "scenario": "get-miss",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 83.6939888573151,
-      "opsPerSecond": 11948289.401104307,
-      "spread": 22.171207157799998,
+      "nsPerOp": 78.35963311218197,
+      "opsPerSecond": 12761672.819069615,
+      "spread": 0.8792501819951504,
       "samples": [
-        79.26468664401806,
-        78.17552628349246,
-        83.6939888573151,
-        96.73149393167384,
-        88.45787371893515
+        78.3574849267405,
+        78.20069045909831,
+        78.8896676758479,
+        78.35963311218197,
+        78.73134654451547
       ],
-      "opsPerSample": 741473,
+      "opsPerSample": 736901,
       "divisor": 1,
       "sink": 0,
-      "relative": 0.3600210210229766
-    },
-    {
-      "scenario": "mixed-90-10",
-      "adapter": "Map",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 48.2184255152622,
-      "opsPerSecond": 20738960.04098014,
-      "spread": 2.6633981026800373,
-      "samples": [
-        49.17683032220193,
-        48.46735993347247,
-        48.2184255152622,
-        47.9556646230107,
-        47.89258169188625
-      ],
-      "opsPerSample": 1226560,
-      "divisor": 1,
-      "sink": 7732179,
       "relative": 1
-    },
-    {
-      "scenario": "mixed-90-10",
-      "adapter": "QuickLRU",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 68.31390526837025,
-      "opsPerSecond": 14638308.204918362,
-      "spread": 3.5287704988061663,
-      "samples": [
-        70.34497460856146,
-        68.18565792270633,
-        68.31390526837025,
-        67.93433367286882,
-        69.27849978558886
-      ],
-      "opsPerSample": 813857,
-      "divisor": 1,
-      "sink": 3991704,
-      "relative": 0.7058361738483075
-    },
-    {
-      "scenario": "mixed-90-10",
-      "adapter": "lru-cache",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 170.27167903054877,
-      "opsPerSecond": 5872967.282013987,
-      "spread": 2.545459311814511,
-      "samples": [
-        171.48130730774548,
-        170.27167903054877,
-        170.19200686541032,
-        173.44868220983275,
-        169.11448590056673
-      ],
-      "opsPerSample": 347248,
-      "divisor": 1,
-      "sink": 1616762,
-      "relative": 0.2831852354413633
     },
     {
       "scenario": "mixed-90-10",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 112.07925655426995,
-      "opsPerSecond": 8922257.612547506,
-      "spread": 4.70546341528199,
+      "nsPerOp": 112.45504475794633,
+      "opsPerSecond": 8892442.327976022,
+      "spread": 4.835991102478144,
       "samples": [
-        117.15844364617858,
-        112.26796197431877,
-        112.07925655426995,
-        111.88459523289737,
-        111.9615019747157
+        116.52285999894775,
+        112.45504475794633,
+        115.40602522378973,
+        111.10450848935355,
+        111.08454404016565
       ],
-      "opsPerSample": 503870,
+      "opsPerSample": 532196,
       "divisor": 1,
-      "sink": 2567138,
-      "relative": 0.43021721411860303
+      "sink": 2712458,
+      "relative": 1
     },
     {
       "scenario": "mixed-90-10",
       "adapter": "blaze-cache + tiered",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 256.7009210262423,
-      "opsPerSecond": 3895583.997136383,
-      "spread": 7.7120070478183536,
+      "nsPerOp": 272.5661740702303,
+      "opsPerSecond": 3668833.8287433153,
+      "spread": 1.883600692291085,
       "samples": [
-        273.5184848064096,
-        254.58927680669763,
-        256.75534951171727,
-        253.72169168505118,
-        256.7009210262423
+        269.62082255321843,
+        272.9439823815162,
+        272.5661740702303,
+        274.7548808949566,
+        270.7540574647119
       ],
-      "opsPerSample": 194457,
+      "opsPerSample": 205239,
       "divisor": 1,
-      "sink": 988960,
-      "relative": 0.18783892680436806
-    },
-    {
-      "scenario": "full-featured",
-      "adapter": "Map + LRU + TTL + tags",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 216.5702066436376,
-      "opsPerSecond": 4617440.300297086,
-      "spread": 13.176909310359186,
-      "samples": [
-        216.5702066436376,
-        205.92412078591883,
-        206.6952881954221,
-        220.42217041060894,
-        234.46138050860844
-      ],
-      "opsPerSample": 291226,
-      "divisor": 1,
-      "sink": 1365448,
-      "relative": 0.48216984415621195
-    },
-    {
-      "scenario": "full-featured",
-      "adapter": "QuickLRU + tag index",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 104.42362278624135,
-      "opsPerSecond": 9576377.196250252,
-      "spread": 14.174032203366801,
-      "samples": [
-        110.64120574792065,
-        114.72085671951729,
-        104.42362278624135,
-        100.52625841994997,
-        99.91981879787316
-      ],
-      "opsPerSample": 541274,
-      "divisor": 1,
-      "sink": 2683768,
-      "relative": 1
-    },
-    {
-      "scenario": "full-featured",
-      "adapter": "lru-cache + tag index",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 227.35704690189016,
-      "opsPerSecond": 4398368.1773959845,
-      "spread": 25.72652059224105,
-      "samples": [
-        220.66347403658332,
-        211.75651536165793,
-        227.35704690189016,
-        244.150425159571,
-        270.24757285078385
-      ],
-      "opsPerSample": 275426,
-      "divisor": 1,
-      "sink": 1289799,
-      "relative": 0.4592935394314062
+      "sink": 1051260,
+      "relative": 0.4125788724207971
     },
     {
       "scenario": "full-featured",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 175.80120216098996,
-      "opsPerSecond": 5688243.241273458,
-      "spread": 6.653886637214663,
+      "nsPerOp": 179.27018997847418,
+      "opsPerSecond": 5578172.255633102,
+      "spread": 8.590423880792345,
       "samples": [
-        175.80120216098996,
-        170.45546582950368,
-        169.28201297350455,
-        180.31324898664195,
-        180.9796256721574
+        170.71375364384463,
+        171.41343926143594,
+        179.27018997847418,
+        183.97932759702744,
+        186.11382285489728
       ],
-      "opsPerSample": 317262,
+      "opsPerSample": 340986,
       "divisor": 1,
-      "sink": 1621627,
-      "relative": 0.5939869665431264
+      "sink": 1750224,
+      "relative": 1
     },
     {
       "scenario": "full-featured",
       "adapter": "blaze-cache + tiered",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 350.6555036600695,
-      "opsPerSecond": 2851801.8099308503,
-      "spread": 5.1777497253797415,
+      "nsPerOp": 347.4807761104715,
+      "opsPerSecond": 2877857.0463480228,
+      "spread": 13.84689301094107,
       "samples": [
-        361.083214206492,
-        346.56129075986496,
-        342.9271498287038,
-        350.6555036600695,
-        354.603381559165
+        393.1146148392426,
+        365.2292426873768,
+        347.4807761104715,
+        346.8839867049128,
+        344.99932353763796
       ],
-      "opsPerSample": 162292,
+      "opsPerSample": 153741,
       "divisor": 1,
-      "sink": 838131,
-      "relative": 0.29779547646133947
-    },
-    {
-      "scenario": "ttl-churn",
-      "adapter": "Map + LRU + TTL + tags",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 42.59748019581218,
-      "opsPerSecond": 23475566.991361883,
-      "spread": 10.792461189732265,
-      "samples": [
-        45.581400514750214,
-        41.80856285814974,
-        46.40587937608666,
-        42.59748019581218,
-        41.90146591909303
-      ],
-      "opsPerSample": 1197474,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 1
-    },
-    {
-      "scenario": "ttl-churn",
-      "adapter": "QuickLRU + tag index",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 49.336477876178996,
-      "opsPerSecond": 20268978.310728326,
-      "spread": 10.279740064437117,
-      "samples": [
-        49.15987643402754,
-        54.231538116647265,
-        49.591301021352564,
-        49.2846830022747,
-        49.336477876178996
-      ],
-      "opsPerSample": 1215545,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.8634074021805965
-    },
-    {
-      "scenario": "ttl-churn",
-      "adapter": "lru-cache + tag index",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 77.49593866324179,
-      "opsPerSecond": 12903902.02698873,
-      "spread": 4.149817027621842,
-      "samples": [
-        78.362782171167,
-        77.43763235884056,
-        77.49593866324179,
-        80.44320814506374,
-        77.22726848670115
-      ],
-      "opsPerSample": 643138,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.5496737110433532
+      "sink": 796782,
+      "relative": 0.5159139794297006
     },
     {
       "scenario": "ttl-churn",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 115.49272932089585,
-      "opsPerSecond": 8658553.710524116,
-      "spread": 58.79096709107179,
+      "nsPerOp": 103.93964616317255,
+      "opsPerSecond": 9620967.906992123,
+      "spread": 2.6078744509864276,
       "samples": [
-        115.49272932089585,
-        109.42299684535199,
-        129.4489811212935,
-        114.44147273114764,
-        177.3222893329805
+        103.93964616317255,
+        103.02443274162175,
+        105.73504821835682,
+        104.88306165180879,
+        103.70433388748182
       ],
-      "opsPerSample": 426989,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.36883257020842714
-    },
-    {
-      "scenario": "eviction-pressure",
-      "adapter": "Map + LRU",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 2256.6792,
-      "opsPerSecond": 443129.0012333166,
-      "spread": 34.347481319749235,
-      "samples": [
-        2147.7555666666667,
-        2256.6792,
-        2257.3541666666665,
-        2922.868033333333,
-        2152.2361
-      ],
-      "opsPerSample": 30000,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.03053906490077083
-    },
-    {
-      "scenario": "eviction-pressure",
-      "adapter": "QuickLRU",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 68.9168725490196,
-      "opsPerSecond": 14510234.765640505,
-      "spread": 42.95437768803878,
-      "samples": [
-        68.9168725490196,
-        63.41593235294118,
-        93.01874607843138,
-        68.71911862745098,
-        69.7480431372549
-      ],
-      "opsPerSample": 1020000,
+      "opsPerSample": 537762,
       "divisor": 1,
       "sink": 0,
       "relative": 1
     },
     {
       "scenario": "eviction-pressure",
-      "adapter": "lru-cache",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 426.9714769230769,
-      "opsPerSecond": 2342076.822569953,
-      "spread": 13.89256915234042,
-      "samples": [
-        438.85769230769233,
-        420.8195615384615,
-        426.69712307692305,
-        426.9714769230769,
-        480.1368692307692
-      ],
-      "opsPerSample": 130000,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.16140860988106623
-    },
-    {
-      "scenario": "eviction-pressure",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 249.15415833333333,
-      "opsPerSecond": 4013579.410792495,
-      "spread": 31.897860491257436,
+      "nsPerOp": 233.2903730769231,
+      "opsPerSecond": 4286503.496954283,
+      "spread": 12.276302014308758,
       "samples": [
-        323.06806666666665,
-        246.68924166666667,
-        252.08158333333333,
-        249.15415833333333,
-        243.59322083333333
+        259.74263846153843,
+        241.60191538461538,
+        233.2903730769231,
+        231.1032076923077,
+        231.2673076923077
       ],
-      "opsPerSample": 240000,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.2766033407189556
-    },
-    {
-      "scenario": "tag-invalidation-scale",
-      "adapter": "Map + LRU + TTL + tags",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 13.090008314704516,
-      "opsPerSecond": 76394145.51606213,
-      "spread": 70.71794240229411,
-      "samples": [
-        12.856978344633083,
-        11.536735325698315,
-        13.259607038366592,
-        13.090008314704516,
-        20.793719866146564
-      ],
-      "opsPerSample": 5035657,
+      "opsPerSample": 260000,
       "divisor": 1,
       "sink": 0,
       "relative": 1
     },
     {
       "scenario": "tag-invalidation-scale",
-      "adapter": "QuickLRU + tag index",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 17.4274495860282,
-      "opsPerSecond": 57380742.664819546,
-      "spread": 23.434379408871344,
-      "samples": [
-        17.001082803617894,
-        17.4274495860282,
-        19.288239374346606,
-        19.044425807208153,
-        15.20422471706698
-      ],
-      "opsPerSample": 2916503,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.751114398586408
-    },
-    {
-      "scenario": "tag-invalidation-scale",
-      "adapter": "lru-cache + tag index",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 47.29260825729908,
-      "opsPerSecond": 21144953.447258037,
-      "spread": 11.215781792098344,
-      "samples": [
-        48.96898806460924,
-        47.29260825729908,
-        51.730660107012724,
-        47.184257667223065,
-        46.42642436108218
-      ],
-      "opsPerSample": 1195185,
-      "divisor": 1,
-      "sink": 0,
-      "relative": 0.27678761643864763
-    },
-    {
-      "scenario": "tag-invalidation-scale",
       "adapter": "blaze-cache",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 62.44486840215808,
-      "opsPerSecond": 16014126.149802892,
-      "spread": 27.502332457293043,
+      "nsPerOp": 61.98949628688736,
+      "opsPerSecond": 16131765.21667478,
+      "spread": 3.09280698828327,
       "samples": [
-        78.97251544764428,
-        64.28173393666331,
-        61.798720137163635,
-        61.821797400757724,
-        62.44486840215808
+        60.771389896120446,
+        62.22587884646871,
+        61.98949628688736,
+        61.950823809389725,
+        62.6886053692829
       ],
-      "opsPerSample": 926193,
+      "opsPerSample": 958899,
       "divisor": 1,
       "sink": 0,
-      "relative": 0.20962504445364688
+      "relative": 1
     },
     {
       "scenario": "persistence-flush",
       "adapter": "blaze-cache + persistence",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 1606.7472,
-      "opsPerSecond": 622375.44275789,
-      "spread": 15.23229250583622,
+      "nsPerOp": 1720.4722333333332,
+      "opsPerSecond": 581235.7680789463,
+      "spread": 9.590068556177602,
       "samples": [
-        1811.5653,
-        1601.9972,
-        1566.8208666666667,
-        1724.1652666666669,
-        1606.7472
+        1777.8236333333332,
+        1637.4069666666667,
+        1616.3027666666667,
+        1781.2972333333332,
+        1720.4722333333332
       ],
       "opsPerSample": 3,
       "divisor": 10000,
       "sink": 17,
-      "relative": 0.08336455461436769
-    },
-    {
-      "scenario": "persistence-flush",
-      "adapter": "Map + written queue",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 152.1352604651163,
-      "opsPerSecond": 6573098.15583018,
-      "spread": 54.25060856952846,
-      "samples": [
-        224.80949767441862,
-        172.7781976744186,
-        152.1352604651163,
-        142.2751930232558,
-        143.9359534883721
-      ],
-      "opsPerSample": 43,
-      "divisor": 10000,
-      "sink": 217,
-      "relative": 0.8804386589694987
-    },
-    {
-      "scenario": "persistence-flush",
-      "adapter": "QuickLRU + written queue",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 133.94576470588237,
-      "opsPerSecond": 7465708.245391681,
-      "spread": 18.417880283415865,
-      "samples": [
-        153.20159411764706,
-        136.58462647058823,
-        131.5894,
-        128.53162352941175,
-        133.94576470588237
-      ],
-      "opsPerSample": 68,
-      "divisor": 10000,
-      "sink": 342,
       "relative": 1
     },
     {
@@ -860,60 +339,20 @@
       "adapter": "blaze-cache + persistence",
       "payload": "small",
       "payloadKind": "object",
-      "nsPerOp": 145.21486216216215,
-      "opsPerSecond": 6886347.479249714,
-      "spread": 4.298701910471943,
+      "nsPerOp": 142.0018054054054,
+      "opsPerSecond": 7042163.986190659,
+      "spread": 3.3481968672343543,
       "samples": [
-        145.21486216216215,
-        145.7456108108108,
-        144.8726351351351,
-        147.7686945945946,
-        141.52634054054053
+        145.27533513513512,
+        143.24864594594595,
+        141.59842972972973,
+        140.52083513513512,
+        142.0018054054054
       ],
       "opsPerSample": 37,
       "divisor": 10000,
       "sink": 187,
-      "relative": 0.3633547198263575
-    },
-    {
-      "scenario": "hydration",
-      "adapter": "Map + written queue",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 52.76450555555555,
-      "opsPerSecond": 18952134.38410986,
-      "spread": 6.558154466423205,
-      "samples": [
-        52.76450555555555,
-        54.63422222222223,
-        52.190903703703704,
-        51.17384444444444,
-        54.078091666666666
-      ],
-      "opsPerSample": 108,
-      "divisor": 10000,
-      "sink": 542,
       "relative": 1
-    },
-    {
-      "scenario": "hydration",
-      "adapter": "QuickLRU + written queue",
-      "payload": "small",
-      "payloadKind": "object",
-      "nsPerOp": 60.15714047619047,
-      "opsPerSecond": 16623130.55581139,
-      "spread": 11.379419432415878,
-      "samples": [
-        60.1757,
-        58.952485714285714,
-        54.03810238095238,
-        60.15714047619047,
-        60.88363571428572
-      ],
-      "opsPerSample": 42,
-      "divisor": 10000,
-      "sink": 212,
-      "relative": 0.8771112645628353
     }
   ]
 }

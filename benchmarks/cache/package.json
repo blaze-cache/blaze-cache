@@ -2,15 +2,13 @@
   "name": "blaze-cache-bench",
   "private": true,
   "version": "0.1.0",
-  "description": "Benchmarks @blaze-cache/core against Map, quick-lru, lru-cache and hand-rolled feature stacks, in Node and the browser",
+  "description": "Version-A/B benchmarks for @blaze-cache/core in Node: blaze configurations measured against the previous release of themselves",
   "type": "module",
   "scripts": {
     "bench": "node --expose-gc bench.mjs",
     "test": "(test -f ../../packages/core/dist/index.js || pnpm --filter @blaze-cache/core build) && node --test"
   },
   "dependencies": {
-    "@blaze-cache/core": "workspace:*",
-    "lru-cache": "^11.5.3",
-    "quick-lru": "^8.0.0"
+    "@blaze-cache/core": "workspace:*"
   }
 }

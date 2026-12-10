@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * `pnpm bench` — timings for @blaze-cache/core against quick-lru and the native Map.
+ * `pnpm bench` — timings for @blaze-cache/core, measured against the previous version of
+ * itself: every row is a blaze configuration (plain, js-storage, bytes, persistence,
+ * tiered), and a release A/B runs this suite on two trees and diffs the rows.
  *
  * Progress goes to stderr so `--json` keeps stdout machine-readable:
  *
@@ -10,9 +12,11 @@
  *   pnpm bench -- --quick           # ~10s smoke run
  *   pnpm bench -- --json            # results as JSON
  *
- * Read the numbers as *relative* ones. "vs best" compares adapters within a single
+ * Read the numbers as *relative* ones. "vs best" compares variants within a single
  * scenario; nothing here says anything about scenarios other than its own, and absolute
  * throughput moves with the machine, the Node build and how warm the JIT happens to be.
+ * Cross-version claims come only from running this same suite on two trees back to back —
+ * see `docs/benchmarks/RESULTS.md` for the published A/Bs.
  */
 import process from 'node:process';
 import { dirname, resolve } from 'node:path';
@@ -160,13 +164,13 @@ function render(result) {
 
   lines.push(
     '',
-    '  "vs best" compares adapters within one scenario only — the workloads are',
-    '  not comparable across rows. Read these as relative figures.',
+    '  "vs best" compares blaze variants within one scenario only (plain vs tiered',
+    '  where both run) — the workloads are not comparable across rows.',
     '',
-    '  Caveats: Map is the unbounded baseline — no eviction policy, no TTL, no tags,',
-    '           so in an eviction scenario it does strictly less work than the others.',
-    '           QuickLRU deliberately holds between maxSize and 2 × maxSize.',
-    '           Every adapter is called through the same one-call-deep wrapper.',
+    '  This suite measures blaze against previous versions of itself, never against',
+    '  other libraries. Cross-version claims come from running the same suite on two',
+    '  trees back to back (see docs/benchmarks/RESULTS.md). Every adapter is called',
+    '  through the same one-call-deep wrapper.',
   );
   return lines.join('\n');
 }

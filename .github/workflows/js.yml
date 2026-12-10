@@ -102,12 +102,13 @@ jobs:
       - name: typecheck
         run: pnpm typecheck
 
-  # Quick performance gate. The baseline is generated FROM THE BASE REVISION IN THIS SAME JOB,
-  # before the PR's head is measured: absolute numbers and per-adapter sensitivity vary far too
-  # much between a developer's laptop and a hosted runner for a checked-in cross-machine
-  # baseline to mean anything (a 2× difference on one adapter is routine). Only the engine
-  # sources are swapped for the base run — the harness, scenarios and peers stay identical — so
-  # the comparison isolates the PR's change. The checked-in baseline remains for local runs.
+  # Quick performance gate: a same-runner A/B of the PR head against the PR's base. The base
+  # run is generated FROM THE BASE REVISION IN THIS SAME JOB, before the head is measured:
+  # absolute numbers vary far too much between a developer's laptop and a hosted runner for a
+  # checked-in cross-machine baseline to mean anything (a 2× difference is routine). Only the
+  # engine sources are swapped for the base run — the harness and scenarios stay identical —
+  # so the raw ns/op comparison isolates the PR's change. The checked-in baseline remains for
+  # local runs only (meaningful on the machine that produced it).
   # Browser suites are published separately (see docs/benchmarks/RESULTS.md): hosted browsers
   # are too noisy for a hard gate.
   bench:
@@ -125,7 +126,7 @@ jobs:
       # Node 24, not 22: node 22's V8 aborts with a lazy-deopt "unreachable code" fatal
       # when --expose-gc runs between wasm-heavy samples with tiered storage active
       # (reproducible on the tiered hot-path rows); node 24 runs the same bench clean.
-      # The gate is peer-normalised on one runner, so the runtime version does not skew it.
+      # Both sides of the gate run on this one runner, so the runtime version does not skew it.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -195,7 +196,7 @@ jobs:
           pnpm --filter blaze-cache-bench bench -- --quick --out=benchmarks/results/base.node.json > /dev/null
           # the EXIT trap restores the PR tree
 
-      - name: Compare (scenario-normalised, outlier-trimmed)
+      - name: Compare (raw ns/op, lower-quartile gate)
         run: node scripts/compare-bench.mjs benchmarks/results/current.node.json benchmarks/results/base.node.json
 
   browser:

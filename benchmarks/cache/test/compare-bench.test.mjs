@@ -1,6 +1,10 @@
 /**
  * Guards the CI performance gate itself. A gate that silently accepts a 25% regression is
  * worse than no gate: it looks like coverage. These run the real CLI over tiny fixture reports.
+ *
+ * The suite is blaze-only — it compares one implementation against the previous version of
+ * itself — so the gate reads raw ns/op with no peer normalisation. The fixtures are all
+ * blaze-labelled rows for exactly that reason.
  */
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -26,9 +30,9 @@ function row(adapter, nsPerOp, samples) {
   };
 }
 
-/** A fixed reference row plus the one under test: the ratio is what the gate compares. */
+/** One scenario cell: the headline blaze row, as the suite now reports it. */
 function report(nsPerOp) {
-  return { rows: [row('Map', 100), row('blaze-cache', nsPerOp)] };
+  return { rows: [row('blaze-cache', nsPerOp)] };
 }
 
 async function compareReports(current, baseline) {
@@ -68,59 +72,54 @@ describe('bench:ci regression gate', () => {
     );
   });
 
-  it('ignores a new adapter without shifting the ratios of existing rows', async () => {
-    // A PR that adds a slow opt-in mode used to inflate the cell median, making every
-    // pre-existing row look regressed. The scale must come from the baseline's peer set only.
+  it('reports but does not gate a row the baseline predates', async () => {
+    // A PR that adds a new variant (the tiered row, once) has no honest baseline to be
+    // judged against until one is committed — it must not fail the build, and it must
+    // not shift anything else either: matching is row-for-row, not cell-wide.
     const baseline = report(100);
     const current = report(100);
-    current.rows.push(row('blaze-cache (js storage)', 5000));
+    current.rows.push(row('blaze-cache + tiered', 5000));
     const { stdout } = await compareReports(current, baseline);
     assert.match(stdout, /bench:ci passed/);
     assert.match(stdout, /1 new rows \(no baseline\)/);
   });
 
-  it('ignores one-sided noise spikes in a single adapter', async () => {
+  it('ignores one-sided noise spikes in a single row', async () => {
     // The reported case: two clean samples then three contended ones. The median drifted
-    // to the slow cluster and made an unchanged adapter look 60% slower.
+    // to the slow cluster and made an unchanged row look 60% slower; the lower quartile
+    // — the gate's statistic — stays with the steady cluster.
     const baseline = {
-      rows: [row('Map', 32, [32, 32, 31, 32, 32]), row('blaze-cache', 44, [43, 44, 45, 45, 44])],
+      rows: [row('blaze-cache', 44, [43, 44, 45, 45, 44])],
     };
     const current = {
-      rows: [row('Map', 32, [32, 32, 31, 32, 33]), row('blaze-cache', 79, [45, 46, 94, 100, 79])],
+      rows: [row('blaze-cache', 79, [45, 46, 94, 100, 79])],
     };
     const { stdout } = await compareReports(current, baseline);
     assert.match(stdout, /bench:ci passed/);
   });
 
-  it('ignores a uniformly slower runner by scaling each report by its own peers', async () => {
-    const baseline = { rows: [row('Map', 100), row('blaze-cache', 200)] };
-    const current = { rows: [row('Map', 150), row('blaze-cache', 300)] };
-    const { stdout } = await compareReports(current, baseline);
-    assert.match(stdout, /bench:ci passed/);
+  it('compares raw ns/op — a uniformly slower runner is a failure, not a scale factor', async () => {
+    // There are no rival adapters left to normalise with, so the checked-in baseline is
+    // only meaningful on the machine that produced it (CI regenerates its base on the
+    // same runner instead). Enshrine that: uniform slowdowns are caught, not cancelled.
+    const baseline = { rows: [row('blaze-cache', 100)] };
+    const current = { rows: [row('blaze-cache', 300)] };
+    await assert.rejects(
+      () => compareReports(current, baseline),
+      (error) => {
+        assert.equal(error.code, 1);
+        assert.match(error.stderr, /regressed by more than 20%/);
+        return true;
+      },
+    );
   });
 
-  it('reports but does not gate rival control adapters', async () => {
-    // The same-runner A/B gate measures the PR head, then checks out the base tree and
-    // measures again. A control adapter can drift 27% between those sequential runs even
-    // though its implementation is identical — it is a normaliser, not shipped code.
+  it('still fails when every sample of a row is genuinely slower', async () => {
     const baseline = {
-      rows: [row('Map', 100), row('blaze-cache', 100), row('QuickLRU', 100)],
+      rows: [row('blaze-cache', 100, [100, 100, 100])],
     };
     const current = {
-      rows: [row('Map', 100), row('blaze-cache', 100), row('QuickLRU', 200)],
-    };
-    const { stdout } = await compareReports(current, baseline);
-    assert.match(stdout, /bench:ci passed/);
-    assert.match(stdout, /1 gated \(blaze-cache only\)/);
-    assert.match(stdout, /\+\s*100\.0%.*QuickLRU/);
-  });
-
-  it('still fails when every sample of one adapter is genuinely slower', async () => {
-    const baseline = {
-      rows: [row('Map', 100, [100, 100, 100]), row('blaze-cache', 100, [100, 100, 100])],
-    };
-    const current = {
-      rows: [row('Map', 100, [100, 100, 100]), row('blaze-cache', 150, [150, 150, 150])],
+      rows: [row('blaze-cache', 150, [150, 150, 150])],
     };
     await assert.rejects(
       () => compareReports(current, baseline),
