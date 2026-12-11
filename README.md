@@ -101,17 +101,17 @@ Reads and writes are **synchronous**: the wasm module is instantiated once durin
 Install the cache itself, then add only the integrations you use:
 
 ```sh
-npm install @blaze-cache/core          # stable — 0.4.0
-npm install @blaze-cache/axios         # stable — 0.4.0
-npm install @blaze-cache/fetch         # stable — 0.4.0
-npm install @blaze-cache/ky            # stable — 0.4.0
-npm install @blaze-cache/ofetch        # stable — 0.4.0
-npm install @blaze-cache/react-query   # stable — 0.4.0
-npm install @blaze-cache/swr           # stable — 0.4.0
+npm install @blaze-cache/core          # stable — 0.5.0
+npm install @blaze-cache/axios         # stable — 0.5.0
+npm install @blaze-cache/fetch         # stable — 0.5.0
+npm install @blaze-cache/ky            # stable — 0.5.0
+npm install @blaze-cache/ofetch        # stable — 0.5.0
+npm install @blaze-cache/react-query   # stable — 0.5.0
+npm install @blaze-cache/swr           # stable — 0.5.0
 ```
 
 `pnpm add …` and `yarn add …` are equivalent. These commands install the stable
-0.4.0 line; append `@beta` to any of them to install a prerelease instead.
+0.5.0 line; append `@rc` or `@beta` to any of them to install a prerelease instead.
 
 | Package                    | Expects as a peer dependency                    |
 | -------------------------- | ----------------------------------------------- |
