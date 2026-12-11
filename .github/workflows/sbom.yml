@@ -1,6 +1,20 @@
-# SBOM: generate a CycloneDX 1.5 BOM from the two lockfiles and attach it to the
-# published GitHub release. The generator uses only Node built-ins, so there is no
-# install step and no third-party binary to pin.
+# SBOM: generate a CycloneDX 1.5 BOM from the two lockfiles and verify it against the
+# asset attached to the published release. The generator uses only Node built-ins, so
+# there is no install step and no third-party binary to pin.
+#
+# Immutable releases freeze a release's assets the moment it is published — later uploads
+# fail with HTTP 422 and can never be backfilled — so the BOM must be attached while the
+# release is still a draft. The full release order lives in RELEASING.md:
+#
+#   pnpm generate:sbom
+#   gh release create vX.Y.Z --draft --title … --notes-file … sbom.cdx.json
+#   gh release edit vX.Y.Z --draft=false    # publish only once the asset is on
+#
+# This workflow is the guard for that ordering: on every published release it regenerates
+# the BOM from the tag checkout and compares it (ignoring the random serialNumber and
+# timestamp) with the attached asset, failing when the asset is missing or stale. Manual
+# runs upload the generated BOM as an artifact instead — a published release can no longer
+# receive one.
 name: SBOM
 
 on:
@@ -8,9 +22,9 @@ on:
     types: [published]
   workflow_dispatch:
 
-# `contents: write` is needed only for `gh release upload`; everything else is read-only.
+# Verification only: the asset is attached by the release flow, never by this workflow.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,24 +32,38 @@ concurrency:
 
 jobs:
   sbom:
-    name: generate and attach SBOM
+    name: generate and verify SBOM
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Verify against the tagged tree, not the default branch tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
       - name: generate CycloneDX SBOM
-        run: pnpm generate:sbom
+        run: node scripts/generate-sbom.mjs
 
-      - name: attach to release
+      - name: upload BOM as an artifact (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom.cdx.json
+          path: sbom.cdx.json
+
+      - name: verify the asset attached to the release
         if: github.event_name == 'release'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" sbom.cdx.json --clobber
+        run: |
+          gh release download "$RELEASE_TAG" --pattern sbom.cdx.json --dir attached || true
+          if [ ! -f attached/sbom.cdx.json ]; then
+            echo "::error::No sbom.cdx.json asset on $RELEASE_TAG — an immutable release cannot be backfilled. Attach the BOM while the release is a draft (see RELEASING.md)."
+            exit 1
+          fi
+          node scripts/compare-sbom.mjs attached/sbom.cdx.json sbom.cdx.json
