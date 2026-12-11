@@ -51,12 +51,6 @@ importers:
       '@blaze-cache/devtools-react':
         specifier: workspace:*
         version: link:../../packages/devtools-react
-      lru-cache:
-        specifier: ^11.5.3
-        version: 11.5.3
-      quick-lru:
-        specifier: ^8.0.0
-        version: 8.0.0
       react:
         specifier: ^19.0.0
         version: 19.3.1
@@ -1826,10 +1820,6 @@ packages:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
     engines: {node: '>=20'}
 
-  quick-lru@8.0.0:
-    resolution: {integrity: sha512-wuV1TowawrTfnwGvYbjYE1vwKAO0yO0rcEgHz0y9/Lz+v79WqQtRLLpLYYCZJY/tacCb9zVDMDJCJ04DKVZgfg==}
-    engines: {node: '>=22'}
-
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
@@ -3221,8 +3211,6 @@ snapshots:
   qified@0.10.1:
     dependencies:
       hookified: 2.2.0
-
-  quick-lru@8.0.0: {}
 
   react-dom@19.3.1(react@19.3.1):
     dependencies:
