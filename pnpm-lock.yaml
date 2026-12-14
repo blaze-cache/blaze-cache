@@ -421,6 +421,16 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  packages/integration-core:
+    dependencies:
+      '@blaze-cache/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   packages/integration-tests:
     devDependencies:
       '@blaze-cache/axios':
