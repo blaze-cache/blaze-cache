@@ -1,0 +1,61 @@
+{
+  "name": "@blaze-cache/integration-core",
+  "version": "0.6.0-beta.1",
+  "description": "Framework-free runtime for Blaze Cache bindings: key encoding, tag hierarchy, shared subscription multiplexer, snapshot bridge and conformance harness",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "integration",
+    "bindings",
+    "react",
+    "vue",
+    "svelte",
+    "solid",
+    "snapshot",
+    "ssr",
+    "hydration"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/integration-core"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./snapshot": {
+      "types": "./dist/snapshot.d.ts",
+      "import": "./dist/snapshot.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@blaze-cache/core": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
