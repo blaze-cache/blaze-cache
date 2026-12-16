@@ -17,6 +17,7 @@
  * | Keys | {@link resolveKey}, {@link parseKey}, {@link makeStamp} — collision-free cache keys and write stamps |
  * | Tags | {@link makeTag}, {@link childTag}, {@link isUnderTag}, {@link purgeKind}, {@link purgeFramework} |
  * | Async | {@link BlazeAsyncState}, {@link reduceAsyncState}, {@link readAsyncState} — the shared pending/ready/error machine |
+ * | Subscriptions | {@link subscribeValue}, {@link subscribeTag}, {@link subscribeQuery}, {@link subscribeAsyncValue}, {@link emitCacheEvent}, {@link multiplexerStats}, {@link instrumentCache} |
  *
  * Nothing here initialises wasm, touches IndexedDB or touches the DOM at module scope, and
  * every core import is type-only except the redaction patterns in `/snapshot`.
@@ -54,3 +55,27 @@ export {
   sameAsyncState,
 } from './async.js';
 export type { BlazeAsyncState } from './async.js';
+
+export {
+  emitCacheEvent,
+  instrumentCache,
+  multiplexerStats,
+  queryFilterKey,
+  readQueryState,
+  subscribeAsyncValue,
+  subscribeQuery,
+  subscribeTag,
+  subscribeValue,
+} from './multiplexer.js';
+export type {
+  AsyncListener,
+  AsyncSubscribeOptions,
+  CacheListenerProbe,
+  MultiplexerStats,
+  QueryListener,
+  QueryViewState,
+  SubscribeOptions,
+  TagListener,
+  ValueListener,
+  ViewErrorSource,
+} from './multiplexer.js';
