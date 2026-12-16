@@ -87,5 +87,10 @@ export function integrationCoreRegistration(): IntegrationCoreRegistration | und
   return found === undefined ? undefined : { ...found };
 }
 
-// Register on import of any entry point (`.` / `/snapshot` / `/testing`).
+// Register when this module loads. It is reached from the runtime entry point (`.`), which
+// every binding imports as a peer dependency, so a second physical copy anywhere in a
+// binding's graph is caught at import time. The leaf entry points (`/snapshot`, `/testing`)
+// deliberately stay importable without it: `/snapshot` must run on a server that has no
+// binding, and the guard's job is to catch a divergent *runtime*, which can only appear
+// alongside one.
 assertSingleInstance();
