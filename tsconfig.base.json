@@ -33,7 +33,10 @@
       "@blaze-cache/ky": ["./packages/ky/src/index.ts"],
       "@blaze-cache/ofetch": ["./packages/ofetch/src/index.ts"],
       "@blaze-cache/react-query": ["./packages/react-query/src/index.ts"],
-      "@blaze-cache/swr": ["./packages/swr/src/index.ts"]
+      "@blaze-cache/swr": ["./packages/swr/src/index.ts"],
+      "@blaze-cache/integration-core": ["./packages/integration-core/src/index.ts"],
+      "@blaze-cache/integration-core/snapshot": ["./packages/integration-core/src/snapshot.ts"],
+      "@blaze-cache/integration-core/testing": ["./packages/integration-core/src/testing.ts"]
     }
   }
 }
