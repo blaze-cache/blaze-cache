@@ -37,3 +37,6 @@ export type {
 
 export { useBlazePeek, useBlazeValue } from './value.js';
 export type { UseBlazeValueOptions } from './value.js';
+
+export { useBlazeQueryState } from './query.js';
+export type { BlazeQueryState, UseBlazeQueryStateOptions } from './query.js';

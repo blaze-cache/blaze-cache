@@ -7,8 +7,15 @@
  */
 import { expectTypeOf } from 'expect-type';
 
-import type { BlazeCache } from '@blaze-cache/core';
-import { BlazeProvider, useBlazeCache, useBlazePeek, useBlazeValue } from '@blaze-cache/react';
+import type { BlazeCache, QueryResult } from '@blaze-cache/core';
+import {
+  BlazeProvider,
+  type BlazeQueryState,
+  useBlazeCache,
+  useBlazePeek,
+  useBlazeQueryState,
+  useBlazeValue,
+} from '@blaze-cache/react';
 
 // --- useBlazeValue ---------------------------------------------------------
 
@@ -51,3 +58,29 @@ expectTypeOf<{ createCache: () => Promise<BlazeCache<string>> }>().toMatchTypeOf
 expectTypeOf<{ createCache: { wasm: Uint8Array; persistence: false } }>().toMatchTypeOf<
   Parameters<typeof BlazeProvider<string>>[0]
 >();
+
+// --- useBlazeQueryState ----------------------------------------------------
+
+// The page's status, its rows by reference, and the two controls.
+{
+  const page = useBlazeQueryState<{ id: number }>({ prefix: 'todos:', limit: 20 });
+  expectTypeOf(page.status).toEqualTypeOf<'pending' | 'ready' | 'error'>();
+  expectTypeOf(page.items).toEqualTypeOf<QueryResult<{ id: number }>['items']>();
+  expectTypeOf(page.nextCursor).toEqualTypeOf<string | null>();
+  expectTypeOf(page.total).toEqualTypeOf<number | undefined>();
+  expectTypeOf(page.truncated).toEqualTypeOf<boolean | undefined>();
+  expectTypeOf(page.error).toEqualTypeOf<unknown>();
+  expectTypeOf(page.loadMore).toEqualTypeOf<() => void>();
+  expectTypeOf(page.refresh).toEqualTypeOf<() => void>();
+}
+
+// The generic defaults to any; the option bag stays structural.
+expectTypeOf(useBlazeQueryState({ prefix: 'k', limit: 1 }).items).toEqualTypeOf<
+  QueryResult<any>['items']
+>();
+expectTypeOf(
+  useBlazeQueryState<string>({ prefix: 'k', limit: 1 }, { tiered: true, throttleMs: 8 }),
+).toEqualTypeOf<BlazeQueryState<string>>();
+expectTypeOf(
+  useBlazeQueryState<string>({ prefix: 'k', limit: 1 }, { onError: (error: unknown) => void 0 }),
+).toEqualTypeOf<BlazeQueryState<string>>();
