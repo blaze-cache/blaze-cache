@@ -7,10 +7,15 @@
  */
 import { expectTypeOf } from 'expect-type';
 
-import type { BlazeCache, QueryResult } from '@blaze-cache/core';
+import type { BlazeCache, BlazeCacheOptions, QueryResult } from '@blaze-cache/core';
 import type { BlazeAsyncState } from '@blaze-cache/integration-core';
 import {
   BlazeProvider,
+  type BlazeContextValue,
+  type BlazeErrorHandler,
+  type BlazeErrorSource,
+  type BlazeInvalidators,
+  type BlazeProviderProps,
   type BlazeQueryState,
   useBlazeAsyncValue,
   useBlazeCache,
@@ -20,6 +25,9 @@ import {
   useBlazeQueryState,
   useBlazeSet,
   useBlazeValue,
+  type UseBlazeAsyncValueOptions,
+  type UseBlazeQueryStateOptions,
+  type UseBlazeValueOptions,
 } from '@blaze-cache/react';
 
 // --- useBlazeValue ---------------------------------------------------------
@@ -125,3 +133,50 @@ expectTypeOf(useBlazeSet<string>('k', { tags: ['t'], ttlMs: 1_000 })).toEqualTyp
   expectTypeOf(invalidate.all).toEqualTypeOf<() => void>();
 }
 expectTypeOf(useBlazeFlush()).toEqualTypeOf<() => Promise<void>>();
+
+// --- the exported type surface ---------------------------------------------
+
+// Every failure the bindings report funnels into one source union and one handler.
+expectTypeOf<BlazeErrorSource>().toEqualTypeOf<
+  'createCache' | 'listener' | 'view' | 'hook' | 'imperative'
+>();
+expectTypeOf<BlazeErrorHandler>().toEqualTypeOf<
+  (error: unknown, source: BlazeErrorSource) => void
+>();
+expectTypeOf<BlazeContextValue<string>>()
+  .toHaveProperty('cache')
+  .toEqualTypeOf<BlazeCache<string>>();
+expectTypeOf<BlazeContextValue<string>>()
+  .toHaveProperty('onError')
+  .toEqualTypeOf<BlazeErrorHandler>();
+
+// The option bags are exported, structural and optional throughout.
+expectTypeOf<UseBlazeValueOptions>()
+  .toHaveProperty('throttleMs')
+  .toEqualTypeOf<number | undefined>();
+expectTypeOf<UseBlazeValueOptions>()
+  .toHaveProperty('onError')
+  .toEqualTypeOf<((error: unknown) => void) | undefined>();
+expectTypeOf<UseBlazeQueryStateOptions>()
+  .toHaveProperty('tiered')
+  .toEqualTypeOf<boolean | undefined>();
+expectTypeOf<UseBlazeQueryStateOptions>()
+  .toHaveProperty('onError')
+  .toEqualTypeOf<((error: unknown) => void) | undefined>();
+expectTypeOf<UseBlazeAsyncValueOptions<string>>()
+  .toHaveProperty('suspense')
+  .toEqualTypeOf<boolean | undefined>();
+expectTypeOf<UseBlazeAsyncValueOptions<string>>()
+  .toHaveProperty('load')
+  .toEqualTypeOf<((key: string) => string | undefined | Promise<string | undefined>) | undefined>();
+expectTypeOf<BlazeInvalidators>()
+  .toHaveProperty('kind')
+  .toEqualTypeOf<(kind: string) => string[]>();
+
+// Provider props carry the generic through to the cache they accept.
+expectTypeOf<BlazeProviderProps<string>>()
+  .toHaveProperty('cache')
+  .toEqualTypeOf<BlazeCache<string> | undefined>();
+expectTypeOf<BlazeProviderProps<string>>()
+  .toHaveProperty('createCache')
+  .toEqualTypeOf<BlazeCacheOptions | (() => Promise<BlazeCache<string>>) | undefined>();
