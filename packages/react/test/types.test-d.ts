@@ -8,12 +8,17 @@
 import { expectTypeOf } from 'expect-type';
 
 import type { BlazeCache, QueryResult } from '@blaze-cache/core';
+import type { BlazeAsyncState } from '@blaze-cache/integration-core';
 import {
   BlazeProvider,
   type BlazeQueryState,
+  useBlazeAsyncValue,
   useBlazeCache,
+  useBlazeFlush,
+  useBlazeInvalidate,
   useBlazePeek,
   useBlazeQueryState,
+  useBlazeSet,
   useBlazeValue,
 } from '@blaze-cache/react';
 
@@ -84,3 +89,39 @@ expectTypeOf(
 expectTypeOf(
   useBlazeQueryState<string>({ prefix: 'k', limit: 1 }, { onError: (error: unknown) => void 0 }),
 ).toEqualTypeOf<BlazeQueryState<string>>();
+
+// --- useBlazeAsyncValue ----------------------------------------------------
+
+// The shared pending/ready/error machine, with the value by reference.
+{
+  const state = useBlazeAsyncValue<{ id: number }>('k');
+  expectTypeOf(state.status).toEqualTypeOf<'pending' | 'ready' | 'error'>();
+  expectTypeOf(state.value).toEqualTypeOf<{ id: number } | undefined>();
+  expectTypeOf(state.error).toEqualTypeOf<unknown>();
+  expectTypeOf(state.stale).toEqualTypeOf<boolean | undefined>();
+}
+
+// The generic defaults to any; the loader signature and the suspense flag are checked.
+expectTypeOf(useBlazeAsyncValue('k')).toEqualTypeOf<BlazeAsyncState<any>>();
+expectTypeOf(
+  useBlazeAsyncValue<string>('k', {
+    suspense: true,
+    load: (key: string) => Promise.resolve(key.length % 2 === 0 ? 'even' : undefined),
+    onError: (error: unknown) => void 0,
+  }),
+).toEqualTypeOf<BlazeAsyncState<string>>();
+
+// --- imperative helpers ----------------------------------------------------
+
+// The three verbs, with their exact return types.
+expectTypeOf(useBlazeSet<string>('k', { tags: ['t'], ttlMs: 1_000 })).toEqualTypeOf<
+  (value: string) => void
+>();
+{
+  const invalidate = useBlazeInvalidate();
+  expectTypeOf(invalidate.key).toEqualTypeOf<(key: string) => boolean>();
+  expectTypeOf(invalidate.tags).toEqualTypeOf<(...tags: string[]) => string[]>();
+  expectTypeOf(invalidate.kind).toEqualTypeOf<(kind: string) => string[]>();
+  expectTypeOf(invalidate.all).toEqualTypeOf<() => void>();
+}
+expectTypeOf(useBlazeFlush()).toEqualTypeOf<() => Promise<void>>();
