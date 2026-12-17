@@ -1,0 +1,62 @@
+{
+  "name": "@blaze-cache/react",
+  "version": "0.6.0-beta.1",
+  "description": "React bindings for Blaze Cache — a provider and useSyncExternalStore hooks over the shared subscription multiplexer",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "react",
+    "hooks",
+    "use-sync-external-store",
+    "ssr",
+    "hydration",
+    "webassembly",
+    "wasm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/react"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && tsc -p tsconfig.typecheck.node16.json && node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@blaze-cache/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "react": "^18.2.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "expect-type": "^1.2.1",
+    "happy-dom": "^20.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,53 @@
+/**
+ * Type-level contracts for the provider and the value hooks — asserted by the compiler
+ * under `moduleResolution: Bundler` (this file, against workspace sources) and, via the
+ * package's `test` script, under `Node16` against the built `exports` map.
+ *
+ * Nothing here executes: a wrong type is a `tsc` error, not a failed runtime case.
+ */
+import { expectTypeOf } from 'expect-type';
+
+import type { BlazeCache } from '@blaze-cache/core';
+import { BlazeProvider, useBlazeCache, useBlazePeek, useBlazeValue } from '@blaze-cache/react';
+
+// --- useBlazeValue ---------------------------------------------------------
+
+// Defaults to any, honours an explicit element type.
+expectTypeOf(useBlazeValue('k')).toEqualTypeOf<any>();
+expectTypeOf(useBlazeValue<string>('k')).toEqualTypeOf<string | undefined>();
+expectTypeOf(useBlazeValue<{ id: number }>('k')).toEqualTypeOf<{ id: number } | undefined>();
+
+// The option bag is optional and structural.
+expectTypeOf(useBlazeValue<string>('k', { throttleMs: 16 })).toEqualTypeOf<string | undefined>();
+expectTypeOf(useBlazeValue<string>('k', { onError: (error: unknown) => void 0 })).toEqualTypeOf<
+  string | undefined
+>();
+
+// --- useBlazePeek ----------------------------------------------------------
+
+// Same value shape, no subscription.
+expectTypeOf(useBlazePeek<number>('k')).toEqualTypeOf<number | undefined>();
+
+// --- useBlazeCache ---------------------------------------------------------
+
+// Exposes the cache instance and the error dispatcher.
+{
+  const value = useBlazeCache<string>();
+  expectTypeOf(value.cache).toEqualTypeOf<BlazeCache<string>>();
+  expectTypeOf(value.onError).toEqualTypeOf<
+    (error: unknown, source: 'createCache' | 'listener' | 'view' | 'hook' | 'imperative') => void
+  >();
+}
+
+// --- BlazeProvider ---------------------------------------------------------
+
+// A ready-made cache, a factory and plain creation options all fit the props.
+expectTypeOf<{ cache: BlazeCache<string> }>().toMatchTypeOf<
+  Parameters<typeof BlazeProvider<string>>[0]
+>();
+expectTypeOf<{ createCache: () => Promise<BlazeCache<string>> }>().toMatchTypeOf<
+  Parameters<typeof BlazeProvider<string>>[0]
+>();
+expectTypeOf<{ createCache: { wasm: Uint8Array; persistence: false } }>().toMatchTypeOf<
+  Parameters<typeof BlazeProvider<string>>[0]
+>();
