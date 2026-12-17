@@ -271,12 +271,16 @@ describe('useBlazeAsyncValue + Suspense', () => {
       view.text().includes('loading'),
       `the cleared value suspends the tree again — got ${JSON.stringify(view.text())}`,
     );
+    // The holder loads the instant the delete makes the state pending; the suspending
+    // render must *join* that load, not start a second one for the same key.
+    assert.equal(loads, 1, 'one invalidation, one load');
 
     await act(async () => {
       gate.resolve({ v: 8 });
       await tick();
     });
     assert.equal(view.text(), 'ready:8');
+    assert.equal(loads, 1, 'and the retry re-uses it rather than re-fetching');
     assert.equal(capture.error, undefined);
     await view.unmount();
     assert.equal(multiplexerStats(cache).asyncKeys, 0);
