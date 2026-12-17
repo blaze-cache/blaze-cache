@@ -154,11 +154,12 @@ jobs:
       - name: Build the packages the react suite imports
         run: pnpm --filter @blaze-cache/core build && pnpm --filter @blaze-cache/integration-core build
 
-      # `--no-frozen-lockfile`: CI defaults installs to frozen, and this step deliberately
-      # mutates the workspace copy (the lockfile change is never committed). `^18.3.1`
-      # matters: React.act is exported from `react` itself only since 18.3.
+      # `pnpm add` updates the workspace copy on purpose (the lockfile change is never
+      # committed); it is a mutating command, so the frozen-lockfile default of plain
+      # installs does not apply. `^18.3.1` matters: React.act is exported from `react`
+      # itself only since 18.3.
       - name: Pin React 18
-        run: pnpm --filter @blaze-cache/react add -D --no-frozen-lockfile react@^18.3.1 react-dom@^18.3.1
+        run: pnpm --filter @blaze-cache/react add -D react@^18.3.1 react-dom@^18.3.1
 
       - name: React binding suite on React 18
         run: pnpm --filter @blaze-cache/react test
