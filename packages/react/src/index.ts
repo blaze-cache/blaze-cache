@@ -40,3 +40,9 @@ export type { UseBlazeValueOptions } from './value.js';
 
 export { useBlazeQueryState } from './query.js';
 export type { BlazeQueryState, UseBlazeQueryStateOptions } from './query.js';
+
+export { useBlazeAsyncValue } from './async.js';
+export type { UseBlazeAsyncValueOptions } from './async.js';
+
+export { useBlazeFlush, useBlazeInvalidate, useBlazeSet } from './imperative.js';
+export type { BlazeInvalidators } from './imperative.js';
