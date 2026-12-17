@@ -39,6 +39,22 @@ interface Episode {
  */
 const EPISODES = new WeakMap<object, Map<string, Episode>>();
 
+/**
+ * Loads currently in flight, keyed by cache and then by key — also outside React.
+ *
+ * The shared holder starts its own load the instant an event makes the state `pending`,
+ * and the suspending render below starts one too. Without this the same invalidation
+ * would fetch twice: the episode therefore **joins** a load that is already running
+ * instead of starting a second one.
+ *
+ * Deliberately record-only — {@link useBlazeAsyncValue}'s loader never returns an
+ * existing promise to the holder. The multiplexer's token exists to *discard* a load a
+ * newer event superseded; handing it back an older in-flight result would apply exactly
+ * the stale value the token is there to reject. Only the episode reads this map, and it
+ * uses it solely to learn when to stop suspending, never to apply a result.
+ */
+const IN_FLIGHT = new WeakMap<object, Map<string, Promise<unknown>>>();
+
 /** Options for {@link useBlazeAsyncValue}. */
 export interface UseBlazeAsyncValueOptions<V> {
   /**
@@ -97,8 +113,30 @@ export function useBlazeAsyncValue<V = any>(
   const localOnErrorRef = useRef(localOnError);
   localOnErrorRef.current = localOnError;
 
+  // One funnel for every load this hook starts or the holder starts through it: it also
+  // records the in-flight promise so a suspending render can join it (see IN_FLIGHT).
   const effectiveLoad = useCallback(
-    (target: string) => (loadRef.current ?? ((k: string) => cache.getAsync(k)))(target),
+    (target: string) => {
+      const result = (loadRef.current ?? ((k: string) => cache.getAsync(k)))(target);
+      if (
+        result !== null &&
+        typeof result === 'object' &&
+        typeof (result as Promise<unknown>).then === 'function'
+      ) {
+        const promise = result as Promise<unknown>;
+        let byKey = IN_FLIGHT.get(cache);
+        if (byKey === undefined) {
+          byKey = new Map();
+          IN_FLIGHT.set(cache, byKey);
+        }
+        byKey.set(target, promise);
+        const forget = (): void => {
+          if (byKey?.get(target) === promise) byKey.delete(target);
+        };
+        void promise.then(forget, forget);
+      }
+      return result;
+    },
     [cache],
   );
 
@@ -164,7 +202,12 @@ export function useBlazeAsyncValue<V = any>(
       episodes.set(key, episode);
       // Kicked here: a component that suspends before it ever commits runs no effects,
       // so nobody else would start the load. Settling — either way — is what retries.
-      void Promise.resolve(effectiveLoad(key)).then(
+      //
+      // When the shared holder already started one (it kicks the instant an event makes
+      // the state `pending`, which is how a mounted key reaches `pending` at all), join
+      // it rather than fetching the same key a second time — one invalidation, one load.
+      const running = IN_FLIGHT.get(cache)?.get(key);
+      void Promise.resolve(running ?? effectiveLoad(key)).then(
         () => {
           (episode as Episode).settled = true;
           resume();
