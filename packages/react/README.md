@@ -125,8 +125,15 @@ page arrives as `pending` until it settles.
 
 ### `useBlazeAsyncValue` — the tiered value
 
-Returns `{ status: 'pending' | 'ready' | 'error', value?, error?, stale? }`. `load`
-defaults to `cache.getAsync`, and a custom loader receives the key. With
+Returns `BlazeAsyncState<V>` — `{ status: 'pending' | 'ready' | 'error', value?, error?,
+stale? }` — and the type is re-exported from this package, so a consumer never has to
+import the peer just to name it:
+
+```ts
+import { useBlazeAsyncValue, type BlazeAsyncState } from '@blaze-cache/react';
+```
+
+`load` defaults to `cache.getAsync`, and a custom loader receives the key. With
 `{ suspense: true }` the first load of each pending episode is kicked during render and
 thrown as a promise to the nearest `<Suspense>` boundary; a load that settles without data
 renders `pending` instead of suspending forever, and the hook re-suspends after the next
