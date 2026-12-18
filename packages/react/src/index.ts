@@ -43,6 +43,9 @@ export type { BlazeQueryState, UseBlazeQueryStateOptions } from './query.js';
 
 export { useBlazeAsyncValue } from './async.js';
 export type { UseBlazeAsyncValueOptions } from './async.js';
+// `useBlazeAsyncValue` returns this state; re-export it so a consumer never has to
+// import the peer package just to name the type.
+export type { BlazeAsyncState } from '@blaze-cache/integration-core';
 
 export { useBlazeFlush, useBlazeInvalidate, useBlazeSet } from './imperative.js';
 export type { BlazeInvalidators } from './imperative.js';

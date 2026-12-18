@@ -8,9 +8,10 @@
 import { expectTypeOf } from 'expect-type';
 
 import type { BlazeCache, BlazeCacheOptions, QueryResult } from '@blaze-cache/core';
-import type { BlazeAsyncState } from '@blaze-cache/integration-core';
+import type { BlazeAsyncState as CoreAsyncState } from '@blaze-cache/integration-core';
 import {
   BlazeProvider,
+  type BlazeAsyncState,
   type BlazeContextValue,
   type BlazeErrorHandler,
   type BlazeErrorSource,
@@ -118,6 +119,11 @@ expectTypeOf(
     onError: (error: unknown) => void 0,
   }),
 ).toEqualTypeOf<BlazeAsyncState<string>>();
+
+// The state type is re-exported from this package's barrel, and it is the *same* type
+// `integration-core` defines — a drift between the two would break every consumer that
+// names it from either side.
+expectTypeOf<BlazeAsyncState<string>>().toEqualTypeOf<CoreAsyncState<string>>();
 
 // --- imperative helpers ----------------------------------------------------
 
