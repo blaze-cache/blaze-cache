@@ -11,6 +11,9 @@
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,
+    // Explicit, not ambient: `process.env` in the Playwright config and the e2e suite
+    // must typecheck the same way in CI's isolated install as on a developer machine.
+    "types": ["node"],
     "module": "esnext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
