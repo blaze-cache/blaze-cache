@@ -14,3 +14,7 @@ overrides:
   # commands. Transitive via eslint (dev-only, never shipped); eslint's ^7.0.6
   # range accepts the patched 7.1.x line.
   cross-spawn: '^7.1.0'
+  # GHSA-6g55-p6wh-862q / GHSA-r28c-9q8g-f849: postcss <= 8.5.17 has two
+  # sourceMappingURL issues (arbitrary file read, path traversal). Transitive via
+  # next (the Next binding's peer and the example); 8.5.x is semver-compatible.
+  postcss: '^8.5.18'
