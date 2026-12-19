@@ -43,6 +43,17 @@
 
 import { REDACT_KEY_PATTERNS, isRedactedKey } from '@blaze-cache/core/shared';
 import type { BlazeCache } from '@blaze-cache/core';
+import {
+  dropOverlay,
+  ensureOverlay,
+  evictWhere,
+  overlayOf,
+  stagedRecord,
+  syncListener,
+} from './overlay.js';
+import type { SnapshotRecord } from './overlay.js';
+
+export type { SnapshotRecord };
 
 /** The snapshot schema this build writes and is the only one it will read. */
 export const SNAPSHOT_VERSION = 1;
@@ -63,18 +74,6 @@ export interface SnapshotInput {
   /** `Date.now()` when the record was written. Used to break restore ties. */
   storedAt?: number;
   size?: number;
-}
-
-/** One record as it is stored in a snapshot — every field normalized and required. */
-export interface SnapshotRecord {
-  key: string;
-  value: unknown;
-  tags: string[];
-  ttlMs: number | null;
-  storedAt: number;
-  size?: number;
-  /** Present only on a record whose value was dropped by redaction. Never restored. */
-  redacted?: boolean;
 }
 
 /** A versioned, JSON-serializable capture of cache records. */
@@ -340,10 +339,10 @@ export function makeSnapshot<V>(cache: BlazeCache<V>, options: SnapshotOptions =
 
   // The overlay holds records the cache has not admitted yet; they are readable, so a
   // truthful capture includes them. Live data wins on any collision.
-  const overlay = OVERLAYS.get(cache);
+  const overlay = overlayOf(cache);
   if (overlay !== undefined) {
     const seen = new Set(inputs.map((input) => input.key));
-    for (const record of overlay.values()) {
+    for (const record of overlay.records.values()) {
       if (seen.has(record.key) || record.redacted === true) continue;
       inputs.push(record);
     }
@@ -353,16 +352,6 @@ export function makeSnapshot<V>(cache: BlazeCache<V>, options: SnapshotOptions =
 }
 
 // ------------------------------------------------------------------- restore
-
-/**
- * The overlay beside one cache: `key → staged record`.
- *
- * A `WeakMap` keyed by the cache instance, so the staged records live exactly as long as
- * that cache and are never visible to another one. This is not a record store — records
- * are handed to {@link restoreSnapshot} on every call, never read back from here by
- * anything but that cache's own readers.
- */
-const OVERLAYS = new WeakMap<object, Map<string, SnapshotRecord>>();
 
 function isSnapshot(value: unknown): value is Snapshot {
   if (value === null || typeof value !== 'object') return false;
@@ -380,6 +369,11 @@ function isSnapshot(value: unknown): value is Snapshot {
  * Insert-if-absent: a key the cache already holds is skipped, which is what makes newer
  * IndexedDB data win without comparing clocks. Never `persistence.save`, never a multi-tab
  * publish — nothing here reaches the cache's write path at all.
+ *
+ * While records are staged the overlay also listens for removals, so a later `delete`,
+ * `invalidateTags`, eviction or `clear` drops the staged copy instead of letting a read
+ * resurrect it (see the `overlay` module). The listener detaches with {@link clearRestored}
+ * or as soon as the last staged record goes.
  *
  * An unknown schema version degrades to **no snapshot**: `reason: 'unsupported-version'`,
  * zero records staged, no throw. A reader written for v1 silently ignores a v2 payload
@@ -399,11 +393,7 @@ export function restoreSnapshot<V>(cache: BlazeCache<V>, snapshot: unknown): Res
     return { restored: 0, skipped: 0, reason: 'unsupported-version' };
   }
 
-  let overlay = OVERLAYS.get(cache);
-  if (overlay === undefined) {
-    overlay = new Map<string, SnapshotRecord>();
-    OVERLAYS.set(cache, overlay);
-  }
+  const overlay = ensureOverlay(cache);
 
   let restored = 0;
   let skipped = 0;
@@ -418,15 +408,16 @@ export function restoreSnapshot<V>(cache: BlazeCache<V>, snapshot: unknown): Res
       skipped += 1;
       continue;
     }
-    const staged = overlay.get(record.key);
+    const staged = overlay.records.get(record.key);
     if (staged !== undefined && staged.storedAt > record.storedAt) {
       skipped += 1;
       continue;
     }
-    overlay.set(record.key, record);
+    overlay.records.set(record.key, record);
     restored += 1;
   }
 
+  syncListener(cache, overlay);
   return { restored, skipped, reason: null };
 }
 
@@ -441,9 +432,7 @@ export function restoreSnapshot<V>(cache: BlazeCache<V>, snapshot: unknown): Res
  */
 export function readRestored<V>(cache: BlazeCache<V>, key: string): V | undefined {
   if (cache.has(key)) return undefined;
-  const record = OVERLAYS.get(cache)?.get(key);
-  if (record === undefined || record.redacted === true) return undefined;
-  return record.value as V;
+  return stagedRecord(cache, key)?.value as V | undefined;
 }
 
 /**
@@ -454,31 +443,114 @@ export function readRestored<V>(cache: BlazeCache<V>, key: string): V | undefine
  */
 export function readThrough<V>(cache: BlazeCache<V>, key: string): V | undefined {
   if (cache.has(key)) return cache.peek(key);
-  const record = OVERLAYS.get(cache)?.get(key);
-  if (record === undefined || record.redacted === true) return undefined;
-  return record.value as V;
+  return stagedRecord(cache, key)?.value as V | undefined;
 }
 
 /** The keys currently staged beside `cache`, in insertion order. */
 export function restoredKeys(cache: object): string[] {
-  const overlay = OVERLAYS.get(cache);
-  return overlay === undefined ? [] : [...overlay.keys()];
+  const overlay = overlayOf(cache);
+  return overlay === undefined ? [] : [...overlay.records.keys()];
 }
 
 /** A copy of the records staged beside `cache` — for diagnostics and round-trip tests. */
 export function restoredRecords(cache: object): SnapshotRecord[] {
-  const overlay = OVERLAYS.get(cache);
-  return overlay === undefined ? [] : [...overlay.values()].map((record) => ({ ...record }));
+  const overlay = overlayOf(cache);
+  return overlay === undefined
+    ? []
+    : [...overlay.records.values()].map((record) => ({ ...record }));
+}
+
+/**
+ * The staged record for `key` **with its metadata** — tags, TTL, size — or `undefined`
+ * when nothing readable is staged: absent, redacted, or expired.
+ *
+ * {@link readRestored} answers "what value does the server see"; this answers the wider
+ * question a query or a tag mirror asks. It applies the same single gate as every other
+ * reader (the `overlay` module's `stagedRecord`), so no path can disagree about whether a
+ * staged record exists.
+ */
+export function restoredRecord(cache: object, key: string): SnapshotRecord | undefined {
+  return stagedRecord(cache, key);
+}
+
+/**
+ * Whether a record is staged beside `cache` — the overlay's own `has`.
+ *
+ * Distinct from `cache.has`: it answers only about the overlay, which is what a caller
+ * that stages records itself needs (a read may return `undefined` for a staged record
+ * whose value simply *is* `undefined`).
+ */
+export function hasRestored(cache: object, key: string): boolean {
+  return overlayOf(cache)?.records.has(key) ?? false;
+}
+
+/**
+ * Stages one record beside `cache`, replacing whatever was staged for that key.
+ *
+ * The write-side counterpart of {@link evictRestored}: it puts a value on the render path
+ * **without touching the cache** — no `set`, no persistence, no multi-tab publish. Reads
+ * still prefer live data (`readThrough`, `readRestored`), so a key the cache already holds
+ * reads unchanged; the record becomes the fallback the moment the cache does not have it.
+ *
+ * A binding whose cache does not exist yet — a provider's snapshot window — uses this to
+ * make a write visible immediately, then replays the write itself once the real cache is
+ * built.
+ *
+ * @returns `false` when the record was malformed or redacted; nothing is staged then.
+ */
+export function stageRestored(cache: object, record: SnapshotInput): boolean {
+  const normalized = normalize(record, Date.now());
+  if (normalized === undefined || normalized.redacted === true) return false;
+
+  const overlay = ensureOverlay(cache);
+  overlay.records.set(normalized.key, normalized);
+  syncListener(cache, overlay);
+  return true;
+}
+
+/**
+ * Drops the staged records for `keys`, returning how many went.
+ *
+ * Removals the cache **announces** (`delete`, `invalidateTags`, `prune`, `clear`, …) are
+ * already evicted for you by the listener {@link restoreSnapshot} attaches. This is for
+ * the ones it cannot hear: core's `delete` emits nothing when the key was never resident,
+ * and `invalidateTags` emits only when it removed something — yet both must be able to
+ * drop a staged record, or a snapshot-only key would be undeletable.
+ *
+ * Evicts the overlay only: the live cache and stored data are untouched.
+ *
+ * @example
+ * ```ts
+ * cache.delete(key);              // may be a no-op on the cache (the key was staged only)
+ * evictRestored(cache, [key]);    // …but never a no-op on the render path
+ * ```
+ */
+export function evictRestored(cache: object, keys: Iterable<string>): number {
+  const wanted = keys instanceof Set ? keys : new Set(keys);
+  return evictWhere(cache, (record) => wanted.has(record.key));
+}
+
+/**
+ * Drops the staged records carrying any of `tags`, returning how many went.
+ *
+ * The tag-matching half of {@link evictRestored}, for replaying an `invalidateTags` that
+ * the cache had nothing to remove: staged records carry their tags, so the overlay can be
+ * purged by the same tags the call named.
+ */
+export function evictRestoredByTags(cache: object, tags: readonly string[]): number {
+  if (tags.length === 0) return 0;
+  const wanted = new Set(tags);
+  return evictWhere(cache, (record) => record.tags.some((tag) => wanted.has(tag)));
 }
 
 /**
  * Drops every staged record for `cache`.
  *
  * The overlay is not the cache, so this does not touch stored data — it only forgets what
- * a previous `restoreSnapshot` staged.
+ * a previous `restoreSnapshot` staged, and detaches the removal listener with it.
  */
 export function clearRestored(cache: object): void {
-  OVERLAYS.delete(cache);
+  dropOverlay(cache);
 }
 
 // --------------------------------------------------------------- serialization

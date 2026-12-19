@@ -1,0 +1,29 @@
+{
+  "name": "blaze-cache-example-next",
+  "private": true,
+  "version": "0.1.0",
+  "description": "App Router example for @blaze-cache/next — server snapshot bridge, hydration gate and withBlazeFetch",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build && node scripts/check-server-bundle.mjs",
+    "start": "next start",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "@blaze-cache/next": "workspace:*",
+    "@blaze-cache/react": "workspace:*",
+    "next": "^15.5.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^6.0.3"
+  }
+}

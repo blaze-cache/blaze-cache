@@ -57,7 +57,9 @@ describe('assertSingleInstance', () => {
       () => assertSingleInstance('9.9.9', Symbol('stray-copy')),
       (error) => {
         assert.match(error.message, /@blaze-cache\/integration-core@9\.9\.9/);
-        assert.match(error.message, /@blaze-cache\/integration-core@0\.6\.0-beta\.1/);
+        // The message names this copy's version too — read from the package, not pinned.
+        const escaped = INTEGRATION_CORE_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        assert.match(error.message, new RegExp(`@blaze-cache/integration-core@${escaped}`));
         return true;
       },
     );

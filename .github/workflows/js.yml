@@ -1,15 +1,19 @@
 # CI for the JavaScript side: the packages under `packages/`.
 #
-# Five jobs, kept apart on purpose:
+# Six jobs, kept apart on purpose:
 #
 #   test    — the offline suites on every push/PR. They run against stub adapters and
 #             canned payloads, so they are fully deterministic: no network, no rate limits.
+#             The same job runs the release gates: bundle-size budgets and the
+#             duplicate-instance check (after the package tests built every `dist`).
 #   react-18 — the same offline suites with React 18 pinned in the React binding's
 #             workspace. The package supports React 18 and 19, but the workspace installs
 #             19, so this is the only place the 18 leg actually runs.
 #   browser — the Playwright devtools suites (tests/browser). They need pinned browser
 #             binaries, so they install them in their own job instead of slowing the
 #             offline suites down; the offline job's test step excludes that workspace.
+#   next    — the Next.js example: a production build (with the server-bundle check that
+#             keeps wasm off the server) followed by the Playwright SSR-parity suite.
 #   bench   — the same-runner A/B gate against the committed baseline.
 #   live    — the opt-in suites against real public APIs, on a nightly cron and manual
 #             dispatch only. GitHub's unauthenticated limit is 60 requests/hour and third
@@ -104,6 +108,16 @@ jobs:
 
       - name: typecheck
         run: pnpm typecheck
+
+      # Pre-beta.2 gates (0.6.0 roadmap, Stage 1 exit): bundle-size budgets for every
+      # shipped package measured against the 0.6.0-beta.1 baseline, and exactly one
+      # resolved copy of the symbol-guarded shared layer per binding graph. The package
+      # tests above build every `dist`, so the budgets measure fresh output.
+      - name: bundle-size budgets
+        run: pnpm size
+
+      - name: duplicate-instance check
+        run: pnpm check:duplicates
 
   # The React binding declares `react: ^18.2 || ^19` but the workspace installs React 19,
   # so the 18 leg never runs in the `test` job above. This job re-pins React 18 in that one
@@ -306,6 +320,60 @@ jobs:
 
       - name: Devtools browser suites
         run: pnpm --filter blaze-cache-browser-tests test
+
+  # The Next.js example (0.6.0 roadmap, Stage 2 item 5): one production build, whose
+  # `build` script runs `next build` and then the server-bundle check (wasm must stay off
+  # the server), followed by the Playwright SSR-parity suite against `next start`.
+  next:
+    name: next example (build + SSR parity)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch tip
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.15.0
+          WASM_PACK_SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        run: |
+          curl -sSfL -o /tmp/wasm-pack.tar.gz \
+            "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${WASM_PACK_SHA256}  /tmp/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack" \
+            "$HOME/.cargo/bin/wasm-pack"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/wasm-pack" --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build wasm + packages
+        run: pnpm build:wasm && pnpm build:packages
+
+      - name: Install Playwright browsers
+        run: pnpm --filter blaze-cache-example-next exec playwright install --with-deps chromium
+
+      # `next build && node scripts/check-server-bundle.mjs` — the build-time gate that
+      # fails if any eager server module reaches @blaze-cache/core's wasm-backed root.
+      - name: Next example production build
+        run: pnpm --filter blaze-cache-example-next build
+
+      - name: Next example SSR-parity suite
+        run: pnpm --filter blaze-cache-example-next test:e2e
 
   live:
     name: live network suites

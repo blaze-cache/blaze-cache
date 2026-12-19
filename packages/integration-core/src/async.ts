@@ -23,6 +23,7 @@
  */
 
 import type { CacheEvent, BlazeCache } from '@blaze-cache/core';
+import { stagedRecord } from './overlay.js';
 
 /**
  * The shared async state.
@@ -99,11 +100,18 @@ export function sameAsyncState<V>(a: BlazeAsyncState<V>, b: BlazeAsyncState<V>):
  * evicted next. Returns a fresh object for `ready`, so hold the reference — a
  * `useState(() => readAsyncState(cache, key))` initializer, not a call per render.
  *
+ * A restored snapshot record counts as `ready` here for the same reason `readThrough`
+ * serves it: the app *can* read that value, so the async hook must not report `pending` for
+ * a key every other read path shows. Staged records are only ever visible while the live
+ * cache does not hold the key, so the two can never disagree.
+ *
  * `pending` returns the interned shared instance and is therefore always safe to re-read.
  */
 export function readAsyncState<V>(cache: BlazeCache<V>, key: string): BlazeAsyncState<V> {
-  if (!cache.has(key)) return pendingState();
-  return readyState(cache.peek(key) as V);
+  if (cache.has(key)) return readyState(cache.peek(key) as V);
+  const staged = stagedRecord(cache, key);
+  if (staged !== undefined) return readyState(staged.value as V);
+  return pendingState();
 }
 
 /**
