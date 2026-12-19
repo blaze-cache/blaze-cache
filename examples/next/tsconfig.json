@@ -1,0 +1,25 @@
+{
+  // A stock App Router tsconfig: `next build` type-checks with this too, and the root
+  // `pnpm typecheck` runs it standalone (`tsc --noEmit`) on a clean checkout — so nothing
+  // here may depend on `.next/types` or `next-env.d.ts` having been generated already;
+  // both are globs that simply match nothing until the first build.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": { "@/*": ["./*"] }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}

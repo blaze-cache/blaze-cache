@@ -71,11 +71,28 @@ describe('/snapshot is server-safe', () => {
       assert.ok(!specifier.includes('/wasm'), `wasm import: ${specifier}`);
       assert.ok(!specifier.startsWith('@blaze-cache/devtools'), `devtools import: ${specifier}`);
     }
+    // The one permitted relative reach is the overlay store: a core-free, DOM-free module
+    // the runtime shares with this entry, so both readers see exactly one map per cache.
     assert.deepEqual(
       specifiers.filter((specifier) => specifier.startsWith('.')),
-      [],
-      '/snapshot must not reach back into the runtime either',
+      ['./overlay.js'],
+      '/snapshot may reach only its own overlay store, never the runtime',
     );
+    const overlay = await importsOf('overlay.js');
+    assert.deepEqual(
+      overlay.filter((specifier) => specifier.startsWith('@blaze-cache/')),
+      [],
+      'the shared overlay store must stay free of runtime imports too',
+    );
+    const overlaySource = await readFile(dist('overlay.js'), 'utf8');
+    for (const [pattern, name] of [
+      [/\bWebAssembly\.\w+\(/, 'WebAssembly'],
+      [/\bindexedDB\.\w+\(/, 'IndexedDB'],
+      [/\bdocument\.\w+\(/, 'document'],
+      [/\bwindow\.\w+\(/, 'window'],
+    ]) {
+      assert.ok(!pattern.test(overlaySource), `overlay.js reaches for ${name} at module scope`);
+    }
   });
 
   it('keeps core types type-only in the emitted declarations', async () => {

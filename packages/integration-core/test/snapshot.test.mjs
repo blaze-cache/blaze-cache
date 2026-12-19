@@ -10,6 +10,8 @@ import {
   SNAPSHOT_VERSION,
   clearRestored,
   embedSnapshot,
+  evictRestored,
+  evictRestoredByTags,
   makeSnapshot,
   makeSnapshotFromRecords,
   parseSnapshot,
@@ -20,8 +22,9 @@ import {
   restoreSnapshot,
   stringifySnapshot,
 } from '@blaze-cache/integration-core/snapshot';
+import { readAsyncState } from '@blaze-cache/integration-core';
 
-import { makeCache } from './support.mjs';
+import { makeCache, tick } from './support.mjs';
 
 describe('safe serialization', () => {
   const NASTY = '</script><!--x\u2028y\u2029z';
@@ -326,5 +329,168 @@ describe('restoreSnapshot', () => {
     assert.deepEqual(restoredKeys(second), []);
     clearRestored(first);
     clearRestored(second);
+  });
+});
+
+describe('overlay eviction', () => {
+  const build = (records, overrides = {}) =>
+    makeSnapshotFromRecords(records, { capturedAt: 5, ...overrides });
+
+  it('drops the staged record when the cache removes the key', async () => {
+    const cache = await makeCache();
+    restoreSnapshot(cache, build([{ key: 'k', value: { from: 'snapshot' }, storedAt: 10 }]));
+    assert.equal(readThrough(cache, 'k').from, 'snapshot');
+
+    cache.set('k', { from: 'live' });
+    assert.equal(readThrough(cache, 'k').from, 'live', 'live data wins while it exists');
+
+    assert.equal(cache.delete('k'), true);
+    assert.equal(
+      readThrough(cache, 'k'),
+      undefined,
+      'a delete must not be undone by the staged copy',
+    );
+    assert.deepEqual(restoredKeys(cache), [], 'the staged record goes with the key');
+    clearRestored(cache);
+  });
+
+  it('evicts staged copies of an invalidated tag, not only the live keys', async () => {
+    const cache = await makeCache();
+    cache.set('live-t', { from: 'live' }, { tags: ['t'] });
+    restoreSnapshot(
+      cache,
+      build([
+        { key: 'staged-t', value: { from: 'snapshot' }, tags: ['t'] },
+        { key: 'staged-other', value: { from: 'snapshot' }, tags: ['other'] },
+      ]),
+    );
+
+    const removed = cache.invalidateTags('t');
+    assert.deepEqual(removed, ['live-t']);
+    assert.equal(
+      readThrough(cache, 'staged-t'),
+      undefined,
+      'the tag the app invalidated applies to staged records too',
+    );
+    assert.equal(readThrough(cache, 'staged-other').from, 'snapshot', 'other tags stay put');
+    clearRestored(cache);
+  });
+
+  it('evicts on prune once a live write superseded the staged record', async () => {
+    const cache = await makeCache();
+    restoreSnapshot(cache, build([{ key: 'k', value: { gen: 'snapshot' } }]));
+    cache.set('k', { gen: 'live' }, { ttlMs: 1 });
+    await tick(5);
+
+    assert.deepEqual(cache.prune(), ['k']);
+    assert.equal(readThrough(cache, 'k'), undefined, 'prune drops the staged copy as well');
+    clearRestored(cache);
+  });
+
+  it('empties the overlay along with the cache on clear', async () => {
+    const cache = await makeCache();
+    restoreSnapshot(
+      cache,
+      build([
+        { key: 'a', value: 1 },
+        { key: 'b', value: 2 },
+      ]),
+    );
+    cache.clear();
+    assert.equal(readThrough(cache, 'a'), undefined);
+    assert.deepEqual(restoredKeys(cache), []);
+  });
+
+  it('evicts records the cache could not announce', async () => {
+    const cache = await makeCache();
+    restoreSnapshot(
+      cache,
+      build([
+        { key: 'only-staged', value: { from: 'snapshot' } },
+        { key: 'staged-t', value: { from: 'snapshot' }, tags: ['t'] },
+      ]),
+    );
+
+    const events = [];
+    const off = cache.on((event) => events.push(event.type));
+
+    assert.equal(cache.delete('only-staged'), false, 'the cache never held the key');
+    assert.deepEqual(events, [], 'so there was nothing to announce — the gap this closes');
+    assert.equal(
+      readThrough(cache, 'only-staged').from,
+      'snapshot',
+      'still readable until evicted',
+    );
+    evictRestored(cache, ['only-staged']);
+    assert.equal(readThrough(cache, 'only-staged'), undefined);
+
+    assert.deepEqual(cache.invalidateTags('t'), [], 'again: no live key to remove');
+    assert.equal(evictRestoredByTags(cache, ['t']), 1, 'staged records carry their tags');
+    assert.equal(readThrough(cache, 'staged-t'), undefined);
+
+    assert.deepEqual(events, [], 'explicit eviction writes nothing to the event bus');
+    off();
+    clearRestored(cache);
+  });
+
+  it('attaches one removal listener per overlay and lets go when empty', () => {
+    const attached = [];
+    const fake = {
+      has: () => false,
+      peek: () => undefined,
+      on(listener) {
+        attached.push(listener);
+        return () => {
+          const index = attached.indexOf(listener);
+          if (index >= 0) attached.splice(index, 1);
+        };
+      },
+    };
+    const snapshot = build([{ key: 'a', value: 1 }]);
+
+    restoreSnapshot(fake, snapshot);
+    restoreSnapshot(fake, snapshot);
+    assert.equal(attached.length, 1, 'a second restore must not stack a second listener');
+
+    clearRestored(fake);
+    assert.equal(attached.length, 0, 'clearRestored detaches what it forgets');
+
+    restoreSnapshot(fake, snapshot);
+    assert.equal(attached.length, 1, 'a restore after a clear re-attaches');
+    evictRestored(fake, ['a']);
+    assert.equal(attached.length, 0, 'the last record going releases the listener too');
+  });
+
+  it('still restores and reads on a cache with no event surface', () => {
+    const bare = { has: () => false, peek: () => undefined };
+    restoreSnapshot(bare, build([{ key: 'a', value: 1 }]));
+
+    assert.equal(readThrough(bare, 'a'), 1);
+    assert.equal(readRestored(bare, 'a'), 1);
+    assert.deepEqual(restoredKeys(bare), ['a']);
+    clearRestored(bare);
+    assert.equal(readThrough(bare, 'a'), undefined);
+  });
+
+  it('keeps the async state machine in step with the overlay', async () => {
+    const cache = await makeCache();
+    restoreSnapshot(cache, build([{ key: 'a', value: { n: 1 } }]));
+
+    assert.equal(
+      readAsyncState(cache, 'a').status,
+      'ready',
+      'the value is readable, so it is ready',
+    );
+    assert.deepEqual(readAsyncState(cache, 'a').value, { n: 1 });
+    assert.equal(readAsyncState(cache, 'missing').status, 'pending');
+
+    cache.delete('a'); // never resident: no event, so eviction is explicit
+    evictRestored(cache, ['a']);
+    assert.equal(
+      readAsyncState(cache, 'a').status,
+      'pending',
+      'once the overlay is empty, every read path agrees there is nothing',
+    );
+    clearRestored(cache);
   });
 });

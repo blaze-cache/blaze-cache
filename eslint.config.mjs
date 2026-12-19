@@ -12,6 +12,7 @@ export default [
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '**/.next/**',
       'packages/core/pkg/**',
       'target/**',
       'benchmarks/results/**',
