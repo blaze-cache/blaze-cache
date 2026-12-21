@@ -5,6 +5,9 @@ packages:
   - 'tests/*'
 allowBuilds:
   esbuild: true
+  # pinia 2's transitive dep: its postinstall switches vue-demi's entry for the
+  # installed Vue major. Only present when the pinia-2 CI leg re-pins pinia@^2.
+  vue-demi: true
 overrides:
   # CVE-2026-116689 (GHSA-mrwp-f3q8-3g9p): follow-redirects <1.16.2 leaks
   # sensitive headers on cross-realm sensitiveHeaders. Transitive via axios;

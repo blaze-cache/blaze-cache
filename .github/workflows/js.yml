@@ -9,6 +9,9 @@
 #   react-18 — the same offline suites with React 18 pinned in the React binding's
 #             workspace. The package supports React 18 and 19, but the workspace installs
 #             19, so this is the only place the 18 leg actually runs.
+#   pinia-2 — the same offline suites with Pinia 2 pinned in the Pinia binding's
+#             workspace. The package supports Pinia 2 and 3, but the workspace installs
+#             3, so this is the only place the 2.x leg actually runs.
 #   browser — the Playwright devtools suites (tests/browser). They need pinned browser
 #             binaries, so they install them in their own job instead of slowing the
 #             offline suites down; the offline job's test step excludes that workspace.
@@ -101,7 +104,8 @@ jobs:
         run: pnpm build:wasm
 
       # Pass counts from the offline suites: core 149, axios 49, ky 66, react-query 39,
-      # react 41, swr 49, fetch 63, integration-tests 23 — plus the live files, skipped here.
+      # react 41, swr 49, fetch 63, integration-tests 23, vue 31, pinia 28 — plus the
+      # live files, skipped here.
       # Browser suites run in their own job: they need pinned Playwright browsers installed.
       - name: package tests
         run: pnpm -r --filter '!blaze-cache-browser-tests' test
@@ -177,6 +181,65 @@ jobs:
 
       - name: React binding suite on React 18
         run: pnpm --filter @blaze-cache/react test
+
+  # The Pinia binding declares `pinia: ^2 || ^3` but the workspace installs Pinia 3, so
+  # the 2.x leg never runs in the `test` job above. This job re-pins Pinia 2 in that one
+  # workspace and re-runs its suite (write-through, restore contract, baseline, conformance,
+  # type tests) against it. Everything else stays on the workspace versions.
+  pinia-2:
+    name: pinia 2 matrix
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch tip
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.15.0
+          WASM_PACK_SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        run: |
+          curl -sSfL -o /tmp/wasm-pack.tar.gz \
+            "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${WASM_PACK_SHA256}  /tmp/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}/wasm-pack" \
+            "$HOME/.cargo/bin/wasm-pack"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/wasm-pack" --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: build wasm
+        run: pnpm build:wasm
+
+      # What this suite resolves at build time (core's and vue's declarations) and at run
+      # time (their dists). Nothing else is needed.
+      - name: Build the packages the pinia suite imports
+        run: pnpm --filter @blaze-cache/core build && pnpm --filter @blaze-cache/integration-core build && pnpm --filter @blaze-cache/vue build
+
+      # `pnpm add` updates the workspace copy on purpose (the lockfile change is never
+      # committed); it is a mutating command, so the frozen-lockfile default of plain
+      # installs does not apply. `^2` lands on the newest 2.x, which is the major the
+      # peer range's lower bound is written against.
+      - name: Pin Pinia 2
+        run: pnpm --filter @blaze-cache/pinia add -D pinia@^2
+
+      - name: Pinia binding suite on Pinia 2
+        run: pnpm --filter @blaze-cache/pinia test
 
   # Quick performance gate: a same-runner A/B of the PR head against the PR's base. The base
   # run is generated FROM THE BASE REVISION IN THIS SAME JOB, before the head is measured:

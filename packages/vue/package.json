@@ -1,0 +1,59 @@
+{
+  "name": "@blaze-cache/vue",
+  "version": "0.6.0-beta.3",
+  "description": "Vue bindings for Blaze Cache — a plugin, shallow-ref composables and a tag view over the shared subscription multiplexer",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "vue",
+    "plugin",
+    "composables",
+    "shallow-ref",
+    "reactivity",
+    "webassembly",
+    "wasm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/vue"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && tsc -p tsconfig.typecheck.node16.json && node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@blaze-cache/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "expect-type": "^1.2.1",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.0.2",
+    "vue": "^3.5.0"
+  }
+}
