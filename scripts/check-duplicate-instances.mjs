@@ -49,7 +49,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The packages whose resolution must stay unique (see the header for why each). */
-const GUARDED = ['@blaze-cache/integration-core', '@blaze-cache/react'];
+const GUARDED = ['@blaze-cache/integration-core', '@blaze-cache/react', '@blaze-cache/vue'];
 
 /** Every field a `pnpm ls` node (or project) can hang dependencies off. */
 const DEP_FIELDS = [

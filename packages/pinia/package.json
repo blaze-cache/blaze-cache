@@ -1,0 +1,61 @@
+{
+  "name": "@blaze-cache/pinia",
+  "version": "0.6.0-beta.3",
+  "description": "Pinia persistence for Blaze Cache — a store plugin that writes selected stores through the shared subscription multiplexer",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "pinia",
+    "vue",
+    "persistence",
+    "state",
+    "hydration",
+    "webassembly",
+    "wasm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/pinia"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && tsc -p tsconfig.typecheck.node16.json && node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "peerDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "@blaze-cache/vue": "workspace:*",
+    "pinia": "^2.0.0 || ^3.0.0",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/integration-core": "workspace:*",
+    "@blaze-cache/vue": "workspace:*",
+    "expect-type": "^1.2.1",
+    "happy-dom": "^21.0.4",
+    "pinia": "^3.0.0",
+    "typescript": "^7.0.2",
+    "vue": "^3.5.0"
+  }
+}

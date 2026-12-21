@@ -132,6 +132,31 @@ export default [
     limit: '1.3 kB',
   },
   {
+    name: '@blaze-cache/vue',
+    path: 'packages/vue/dist/index.js',
+    gzip: true,
+    ignore: [
+      'vue',
+      '@blaze-cache/core',
+      '@blaze-cache/integration-core',
+      '@blaze-cache/integration-core/snapshot',
+    ],
+    limit: '1.7 kB',
+  },
+  {
+    name: '@blaze-cache/pinia',
+    path: 'packages/pinia/dist/index.js',
+    gzip: true,
+    ignore: [
+      'vue',
+      'pinia',
+      '@blaze-cache/vue',
+      '@blaze-cache/integration-core',
+      '@blaze-cache/integration-core/snapshot',
+    ],
+    limit: '1.1 kB',
+  },
+  {
     name: '@blaze-cache/devtools',
     path: 'packages/devtools/dist/index.js',
     gzip: true,
