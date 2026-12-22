@@ -18,6 +18,7 @@
  * | `setBlazeContext(cache, options?)` | the root-component hand-off; returns the context |
  * | `getBlazeContext()` | the installed context (throws when missing) |
  * | `blazeStore(key, options?)` | the live value at `key` as a `readable` |
+ * | `blazeQueryStore(filter, options?)` | a live paged query: `items`/`nextCursor`/`loadMore`/`refresh` |
  * | `BLAZE_CONTEXT_KEY` | the context key, for advanced wiring |
  *
  * @packageDocumentation
@@ -32,3 +33,5 @@ export type {
 } from './context.js';
 export { blazeStore } from './value.js';
 export type { BlazeStoreOptions } from './value.js';
+export { blazeQueryStore } from './query.js';
+export type { BlazeQueryState, BlazeQueryStoreOptions } from './query.js';
