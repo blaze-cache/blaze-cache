@@ -1,6 +1,6 @@
 # CI for the JavaScript side: the packages under `packages/`.
 #
-# Six jobs, kept apart on purpose:
+# Eight jobs, kept apart on purpose:
 #
 #   test    — the offline suites on every push/PR. They run against stub adapters and
 #             canned payloads, so they are fully deterministic: no network, no rate limits.
@@ -12,6 +12,10 @@
 #   pinia-2 — the same offline suites with Pinia 2 pinned in the Pinia binding's
 #             workspace. The package supports Pinia 2 and 3, but the workspace installs
 #             3, so this is the only place the 2.x leg actually runs.
+#   svelte-4 — the Svelte binding's suite with Svelte 4 pinned in its workspace. The
+#             package supports Svelte 4 and 5, but the workspace installs 5, so this is
+#             the only place the 4.x leg actually runs — and the only place the runes
+#             module is expected to be absent (4.x has neither runes nor compileModule).
 #   browser — the Playwright devtools suites (tests/browser). They need pinned browser
 #             binaries, so they install them in their own job instead of slowing the
 #             offline suites down; the offline job's test step excludes that workspace.
@@ -240,6 +244,67 @@ jobs:
 
       - name: Pinia binding suite on Pinia 2
         run: pnpm --filter @blaze-cache/pinia test
+
+  # The Svelte binding declares `svelte: ^4.2.0 || ^5.0.0` but the workspace installs
+  # Svelte 5, so the 4 leg never runs in the `test` job above. This job re-pins Svelte 4
+  # in that one workspace and re-runs its suite (store path, query store, conformance,
+  # package shape, type tests) against it. The runes tests self-skip — 4.x has neither
+  # runes nor `compileModule`, so `/runes` is deliberately not built or shipped there.
+  svelte-4:
+    name: svelte 4 matrix
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch tip
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.15.0
+          WASM_PACK_SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        run: |
+          curl -sSfL -o /tmp/wasm-pack.tar.gz \
+            "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${WASM_PACK_SHA256}  /tmp/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}/wasm-pack" \
+            "$HOME/.cargo/bin/wasm-pack"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/wasm-pack" --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: build wasm
+        run: pnpm build:wasm
+
+      # What this suite resolves at build time (core's and integration-core's
+      # declarations) and at run time (their dists). Nothing else is needed — the
+      # binding's own `test` script builds its dist first.
+      - name: Build the packages the svelte suite imports
+        run: pnpm --filter @blaze-cache/core build && pnpm --filter @blaze-cache/integration-core build
+
+      # `pnpm add` updates the workspace copy on purpose (the lockfile change is never
+      # committed); it is a mutating command, so the frozen-lockfile default of plain
+      # installs does not apply. `^4.2.0` lands on the newest 4.x, which is the major the
+      # peer range's lower bound is written against.
+      - name: Pin Svelte 4
+        run: pnpm --filter @blaze-cache/svelte add -D svelte@^4.2.0
+
+      - name: Svelte binding suite on Svelte 4
+        run: pnpm --filter @blaze-cache/svelte test
 
   # Quick performance gate: a same-runner A/B of the PR head against the PR's base. The base
   # run is generated FROM THE BASE REVISION IN THIS SAME JOB, before the head is measured:
