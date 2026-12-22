@@ -157,6 +157,35 @@ export default [
     limit: '1.1 kB',
   },
   {
+    name: '@blaze-cache/svelte',
+    path: 'packages/svelte/dist/index.js',
+    gzip: true,
+    ignore: [
+      'svelte',
+      'svelte/store',
+      '@blaze-cache/core',
+      '@blaze-cache/integration-core',
+      '@blaze-cache/integration-core/snapshot',
+    ],
+    // Measured 0.6.0-beta.4-line baseline: 1.03 kB gzipped × 1.15 → 1.2 kB.
+    limit: '1.2 kB',
+  },
+  {
+    name: '@blaze-cache/svelte/runes',
+    path: 'packages/svelte/dist/runes.svelte.js',
+    gzip: true,
+    ignore: [
+      'svelte',
+      'svelte/reactivity',
+      'svelte/internal/client',
+      '@blaze-cache/core',
+      '@blaze-cache/integration-core',
+      '@blaze-cache/integration-core/snapshot',
+    ],
+    // Measured 0.6.0-beta.4-line baseline: 429 B gzipped × 1.15 → 500 B.
+    limit: '500 B',
+  },
+  {
     name: '@blaze-cache/devtools',
     path: 'packages/devtools/dist/index.js',
     gzip: true,
