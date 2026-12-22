@@ -1,0 +1,14 @@
+{
+  // Declaration-only pass for the runes module. `scripts/build-runes.mjs` runs this
+  // before compiling the JavaScript, so `dist/*.svelte.d.ts` sits next to the
+  // `compileModule` output under the same base name the `./runes` export points at.
+  // Only reached on Svelte 5.x — Svelte 4 has neither runes nor `compileModule`, and
+  // the script skips the whole module on that line.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true
+  },
+  "include": ["src/**/*.svelte.ts"],
+  "exclude": []
+}
