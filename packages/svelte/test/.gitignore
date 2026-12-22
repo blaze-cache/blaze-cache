@@ -1,0 +1,3 @@
+# Runtime-compiled Svelte components (test/support.mjs `compileView`) — regenerated
+# on every run, never shipped (`files: ["dist"]`) and never committed.
+.compiled/
