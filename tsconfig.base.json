@@ -39,6 +39,8 @@
       "@blaze-cache/swr": ["./packages/swr/src/index.ts"],
       "@blaze-cache/vue": ["./packages/vue/src/index.ts"],
       "@blaze-cache/pinia": ["./packages/pinia/src/index.ts"],
+      "@blaze-cache/svelte": ["./packages/svelte/src/index.ts"],
+      "@blaze-cache/svelte/runes": ["./packages/svelte/src/runes.svelte.ts"],
       "@blaze-cache/integration-core": ["./packages/integration-core/src/index.ts"],
       "@blaze-cache/integration-core/snapshot": ["./packages/integration-core/src/snapshot.ts"],
       "@blaze-cache/integration-core/testing": ["./packages/integration-core/src/testing.ts"]

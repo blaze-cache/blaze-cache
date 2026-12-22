@@ -1,0 +1,63 @@
+{
+  "name": "@blaze-cache/svelte",
+  "version": "0.6.0-beta.4",
+  "description": "Svelte bindings for Blaze Cache — a context hand-off, readable stores over the shared subscription multiplexer, and a Svelte 5 runes path",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "svelte",
+    "sveltekit",
+    "stores",
+    "runes",
+    "readable",
+    "webassembly",
+    "wasm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/svelte"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./runes": {
+      "types": "./dist/runes.svelte.d.ts",
+      "import": "./dist/runes.svelte.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build-runes.mjs",
+    "test": "pnpm run build && tsc -p tsconfig.typecheck.node16.json && node --conditions=browser --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@blaze-cache/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "svelte": "^4.2.0 || ^5.0.0"
+  },
+  "devDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "@happy-dom/global-registrator": "^21.0.4",
+    "expect-type": "^1.2.1",
+    "svelte": "^5.63.0",
+    "typescript": "^7.0.2"
+  }
+}

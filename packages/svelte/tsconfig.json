@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": [],
+    // Resolve workspace packages through their built declarations, so `dist` only ever
+    // contains this package's own files.
+    "paths": {}
+  },
+  "include": ["src/**/*.ts"],
+  // The runes module (`src/*.svelte.ts`) is emitted by `scripts/build-runes.mjs`: tsc
+  // type-checks it (via the typecheck config) but must not emit its JavaScript — raw tsc
+  // output would leave `$state.raw(...)` untransformed, which does not exist at runtime.
+  // Its declarations come from `tsconfig.runes.json`, which that script runs when the
+  // installed Svelte provides `compileModule`.
+  "exclude": ["src/**/*.svelte.ts"]
+}
