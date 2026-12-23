@@ -1,0 +1,14 @@
+{
+  // The generated `.svelte-kit/tsconfig.json` (extended by `tsconfig.json`) only
+  // includes `src/**`, `vite.config.ts` and the generated `$types` — Playwright's
+  // config and the e2e suite live outside that, so they get their own project that
+  // inherits the same compiler options. Split rather than restating the generated
+  // `include`: `svelte-kit sync` owns that list, and a copy here would drift from it.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Explicit, not ambient: `process.env` in the Playwright config and the e2e suite
+    // must typecheck the same way in CI's isolated install as on a developer machine.
+    "types": ["node"]
+  },
+  "include": ["e2e/**/*.ts", "playwright.config.ts"]
+}
