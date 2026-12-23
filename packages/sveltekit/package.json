@@ -1,0 +1,61 @@
+{
+  "name": "@blaze-cache/sveltekit",
+  "version": "0.6.0-beta.4",
+  "description": "SvelteKit SSR wiring for Blaze Cache — browser-only cache init in hooks.client.ts, a per-request server cache over the load snapshot, and the context hand-off for +layout.svelte",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "svelte",
+    "sveltekit",
+    "ssr",
+    "hydration",
+    "snapshot",
+    "webassembly",
+    "wasm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/sveltekit"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && tsc -p tsconfig.typecheck.node16.json && node --test test/ssr.mjs && node --conditions=browser --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@blaze-cache/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "@blaze-cache/svelte": "workspace:*",
+    "svelte": "^5.0.0"
+  },
+  "devDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "@blaze-cache/svelte": "workspace:*",
+    "@happy-dom/global-registrator": "^21.0.4",
+    "expect-type": "^1.2.1",
+    "svelte": "^5.63.0",
+    "typescript": "^7.0.2"
+  }
+}
