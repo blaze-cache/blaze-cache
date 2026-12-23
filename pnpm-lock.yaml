@@ -710,6 +710,31 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  packages/sveltekit:
+    dependencies:
+      '@blaze-cache/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@blaze-cache/integration-core':
+        specifier: workspace:*
+        version: link:../integration-core
+      '@blaze-cache/svelte':
+        specifier: workspace:*
+        version: link:../svelte
+      '@happy-dom/global-registrator':
+        specifier: ^21.0.4
+        version: 21.0.4
+      expect-type:
+        specifier: ^1.2.1
+        version: 1.4.0
+      svelte:
+        specifier: ^5.63.0
+        version: 5.63.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   packages/swr:
     dependencies:
       '@blaze-cache/core':
