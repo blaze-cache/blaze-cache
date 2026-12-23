@@ -4,7 +4,7 @@
   import { browser } from '$app/env';
   import { setBlazeKitContext } from '@blaze-cache/sveltekit';
 
-  import { cache } from '$lib/blaze';
+  import { cache } from '#lib/blaze';
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();

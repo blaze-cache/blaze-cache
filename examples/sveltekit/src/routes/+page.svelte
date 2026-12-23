@@ -4,8 +4,8 @@
   import { blazeStore } from '@blaze-cache/svelte';
   import { readRestored } from '@blaze-cache/integration-core/snapshot';
 
-  import { cache } from '$lib/blaze';
-  import { NOTICE_KEY, TODOS_KEY, type Todo } from '$lib/data';
+  import { cache } from '#lib/blaze';
+  import { NOTICE_KEY, TODOS_KEY, type Todo } from '#lib/data';
 
   // The compatibility store path: a readable over the shared subscription multiplexer,
   // reading through the context the layout installed — the per-request facade during
