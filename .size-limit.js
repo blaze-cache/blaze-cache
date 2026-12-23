@@ -186,6 +186,21 @@ export default [
     limit: '500 B',
   },
   {
+    name: '@blaze-cache/sveltekit',
+    path: 'packages/sveltekit/dist/index.js',
+    gzip: true,
+    ignore: [
+      'svelte',
+      'svelte/store',
+      '@blaze-cache/core',
+      '@blaze-cache/integration-core',
+      '@blaze-cache/integration-core/snapshot',
+      '@blaze-cache/svelte',
+    ],
+    // Measured 0.6.0-beta.4-line baseline: 1.64 kB gzipped × 1.15 → 1.9 kB.
+    limit: '1.9 kB',
+  },
+  {
     name: '@blaze-cache/devtools',
     path: 'packages/devtools/dist/index.js',
     gzip: true,
