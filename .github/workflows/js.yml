@@ -503,6 +503,61 @@ jobs:
       - name: Next example SSR-parity suite
         run: pnpm --filter blaze-cache-example-next test:e2e
 
+  # The SvelteKit example (0.6.0 roadmap, Stage 4 item 3): one production build, whose
+  # `build` script runs `vite build` and then the server-bundle check (wasm and
+  # IndexedDB must stay off the server graph), followed by the Playwright SSR-parity
+  # suite against the adapter-node `node build` output.
+  sveltekit:
+    name: sveltekit example (build + SSR parity)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch tip
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.15.0
+          WASM_PACK_SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        run: |
+          curl -sSfL -o /tmp/wasm-pack.tar.gz \
+            "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${WASM_PACK_SHA256}  /tmp/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack" \
+            "$HOME/.cargo/bin/wasm-pack"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/wasm-pack" --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build wasm + packages
+        run: pnpm build:wasm && pnpm build:packages
+
+      - name: Install Playwright browsers
+        run: pnpm --filter blaze-cache-example-sveltekit exec playwright install --with-deps chromium
+
+      # `vite build && node scripts/check-server-bundle.mjs` — the build-time gate that
+      # fails if the server graph carries wasm, IndexedDB or an unsafe @blaze-cache import.
+      - name: SvelteKit example production build
+        run: pnpm --filter blaze-cache-example-sveltekit build
+
+      - name: SvelteKit example SSR-parity suite
+        run: pnpm --filter blaze-cache-example-sveltekit test:e2e
+
   live:
     name: live network suites
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
