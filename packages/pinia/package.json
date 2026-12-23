@@ -1,6 +1,6 @@
 {
   "name": "@blaze-cache/pinia",
-  "version": "0.6.0-beta.3",
+  "version": "0.6.0-beta.4",
   "description": "Pinia persistence for Blaze Cache — a store plugin that writes selected stores through the shared subscription multiplexer",
   "keywords": [
     "blaze-cache",

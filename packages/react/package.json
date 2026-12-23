@@ -1,6 +1,6 @@
 {
   "name": "@blaze-cache/react",
-  "version": "0.6.0-beta.3",
+  "version": "0.6.0-beta.4",
   "description": "React bindings for Blaze Cache — a provider and useSyncExternalStore hooks over the shared subscription multiplexer",
   "keywords": [
     "blaze-cache",

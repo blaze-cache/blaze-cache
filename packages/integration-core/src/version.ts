@@ -20,7 +20,7 @@
  */
 
 /** The version this build reports. Kept in step with `package.json` by a unit test. */
-export const INTEGRATION_CORE_VERSION = '0.6.0-beta.3';
+export const INTEGRATION_CORE_VERSION = '0.6.0-beta.4';
 
 /**
  * The global registry key. `Symbol.for` (not `Symbol`) so two copies of the package —

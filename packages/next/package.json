@@ -1,6 +1,6 @@
 {
   "name": "@blaze-cache/next",
-  "version": "0.6.0-beta.3",
+  "version": "0.6.0-beta.4",
   "description": "Next.js bindings for Blaze Cache — an App Router provider with a server→client snapshot bridge, a hydration-ready gate and client fetch tagging helpers",
   "keywords": [
     "blaze-cache",

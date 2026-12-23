@@ -1,6 +1,6 @@
 {
   "name": "@blaze-cache/vue",
-  "version": "0.6.0-beta.3",
+  "version": "0.6.0-beta.4",
   "description": "Vue bindings for Blaze Cache — a plugin, shallow-ref composables and a tag view over the shared subscription multiplexer",
   "keywords": [
     "blaze-cache",
