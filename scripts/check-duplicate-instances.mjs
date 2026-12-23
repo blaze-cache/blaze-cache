@@ -26,7 +26,7 @@
  *      that passes because the binding stopped declaring — or stopped resolving — the
  *      package would be worse than no check.
  *
- * Two packages are guarded:
+ * The guarded packages:
  *
  *   - `@blaze-cache/integration-core` — the symbol-guarded shared record/tag/snapshot
  *     layer. Two copies diverge kind guards and listener registries; the runtime
@@ -35,6 +35,13 @@
  *   - `@blaze-cache/react` — `@blaze-cache/next` re-exports its hooks and context types,
  *     so a second copy in the Next graph would hand a subtree a *different* React context:
  *     every hook would read nothing, with no error anywhere.
+ *   - `@blaze-cache/vue` — same shape for the Vue bindings: `@blaze-cache/pinia` reads the
+ *     plugin's cache through Vue's context, and two copies would split it.
+ *   - `@blaze-cache/svelte` — `@blaze-cache/sveltekit` installs through this package's
+ *     `setBlazeContext` as a peer. Its context key is `Symbol.for`-guarded, so two copies
+ *     would still *meet* in one context — which is exactly the danger: a second copy is
+ *     normally a second version, and two versions would cooperate through the same
+ *     context with no error anywhere. One copy per graph keeps that impossible.
  *
  * Run directly (`node scripts/check-duplicate-instances.mjs`) or through
  * `pnpm check:duplicates`. Exit 0 = one copy per graph; exit 1 = a duplicate, with the
@@ -49,7 +56,12 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The packages whose resolution must stay unique (see the header for why each). */
-const GUARDED = ['@blaze-cache/integration-core', '@blaze-cache/react', '@blaze-cache/vue'];
+const GUARDED = [
+  '@blaze-cache/integration-core',
+  '@blaze-cache/react',
+  '@blaze-cache/vue',
+  '@blaze-cache/svelte',
+];
 
 /** Every field a `pnpm ls` node (or project) can hang dependencies off. */
 const DEP_FIELDS = [
