@@ -10,10 +10,10 @@ import type { BlazeCache, BlazeCacheOptions } from '@blaze-cache/core';
 /** Options for {@link createBlazeKitCache} — core's, plus the environment switch. */
 export interface BlazeKitCacheOptions extends BlazeCacheOptions {
   /**
-   * `browser` from `$app/environment`. The cache is created **only when `true`**; on the
+   * `browser` from `$app/env`. The cache is created **only when `true`**; on the
    * server this resolves to `undefined` without ever reaching core's wasm-backed root.
    *
-   * Passed explicitly rather than sniffed, because `$app/environment` is the
+   * Passed explicitly rather than sniffed, because `$app/env` is the
    * SvelteKit-native answer and a package cannot import `$app/*` for the app.
    */
   browser: boolean;
@@ -36,7 +36,7 @@ export interface BlazeKitCacheOptions extends BlazeCacheOptions {
  * @example
  * ```ts
  * // src/lib/blaze.ts
- * import { browser } from '$app/environment';
+ * import { browser } from '$app/env';
  * import { createBlazeKitCache } from '@blaze-cache/sveltekit';
  *
  * export const cache = browser
