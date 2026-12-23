@@ -94,8 +94,12 @@ function resolveBlazeFile(specifier, fromDir) {
 
 /** Every `from "x"`, `import "x"` and literal `import("x")` in a built module. */
 function edgesOf(source) {
+  // Built output may keep doc comments, and ours are full of import-shaped examples
+  // (`import { blazeStore } from '@blaze-cache/svelte'`) — reading those as edges would
+  // walk into node_modules on a comment and fail the build for code that never runs.
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const specifiers = new Set();
-  for (const match of source.matchAll(/(?:\bfrom|\bimport)\s*(?:\(\s*)?['"]([^'"]+)['"]/g)) {
+  for (const match of code.matchAll(/(?:\bfrom|\bimport)\s*(?:\(\s*)?['"]([^'"]+)['"]/g)) {
     specifiers.add(match[1]);
   }
   return specifiers;
@@ -105,12 +109,15 @@ function enqueue(file) {
   if (files.has(file)) return;
   files.add(file);
   const source = readFileSync(file, 'utf8');
+  // Comments are stripped before every scan — a doc example that *mentions* wasm or
+  // IndexedDB is not code that runs on the server.
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const fromDir = dirname(file);
 
-  if (/\bblaze_cache_wasm\b/.test(source)) {
+  if (/\bblaze_cache_wasm\b/.test(code)) {
     errors.push(`${file}: server output references blaze_cache_wasm`);
   }
-  if (/\bindexedDB\b/.test(source)) {
+  if (/\bindexedDB\b/.test(code)) {
     errors.push(`${file}: server output references IndexedDB`);
   }
 
