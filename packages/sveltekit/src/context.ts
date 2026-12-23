@@ -26,7 +26,7 @@ import { BlazeKitServerCache } from './server.js';
 
 /** Options for {@link setBlazeKitContext}. */
 export interface BlazeKitContextOptions<V = any> {
-  /** `browser` from `$app/environment`. */
+  /** `browser` from `$app/env`. */
   browser: boolean;
   /**
    * The client cache from `createBlazeKitCache` — required when `browser` is `true`,
@@ -64,7 +64,7 @@ export interface BlazeKitContext<V = any> {
  * ```svelte
  * <!-- src/routes/+layout.svelte -->
  * <script>
- *   import { browser } from '$app/environment';
+ *   import { browser } from '$app/env';
  *   import { setBlazeKitContext } from '@blaze-cache/sveltekit';
  *   import { cache } from '$lib/blaze';
  *
