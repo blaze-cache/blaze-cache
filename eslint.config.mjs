@@ -13,6 +13,9 @@ export default [
       '**/node_modules/**',
       '**/dist/**',
       '**/.next/**',
+      // SvelteKit generated types, route manifest and the adapter-node build output
+      '**/.svelte-kit/**',
+      '**/build/**',
       'packages/core/pkg/**',
       'target/**',
       'benchmarks/results/**',
