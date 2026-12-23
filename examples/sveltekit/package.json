@@ -4,6 +4,10 @@
   "version": "0.1.0",
   "description": "SvelteKit example for @blaze-cache/sveltekit — hooks.client.ts cache init, load snapshot bridge and SSR/first-client parity",
   "type": "module",
+  "imports": {
+    "#lib": "./src/lib",
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "vite build && node scripts/check-server-bundle.mjs",

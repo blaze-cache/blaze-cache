@@ -1,6 +1,6 @@
 import { makeSnapshotFromRecords } from '@blaze-cache/integration-core/snapshot'
 
-import { NOTICE, NOTICE_KEY, TODOS, TODOS_KEY } from '$lib/data'
+import { NOTICE, NOTICE_KEY, TODOS, TODOS_KEY } from '#lib/data'
 import type { LayoutServerLoad } from './$types'
 
 /**

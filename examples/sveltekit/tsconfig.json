@@ -1,13 +1,29 @@
 {
-  "extends": "./.svelte-kit/tsconfig.json",
+  // SvelteKit 3: `svelte-kit sync` no longer writes `.svelte-kit/tsconfig.json` — the
+  // project extends the built-in `$app/tsconfig` instead (kit's own sync prints this
+  // shape as `tsconfig_extends_missing` on a clean checkout). `$app/tsconfig` carries
+  // the generated `rootDirs` (route `$types`), `types: ["$app/types"]`, bundler
+  // resolution and the strict-ish defaults; this file re-states only what the example
+  // adds on top — `strict` and sourcemaps — plus the include list, which `extends`
+  // does not inherit from a config without one.
+  //
+  // `include` is src + the vite config only: the Playwright config and the e2e suite
+  // live in their own project (`tsconfig.e2e.json`) because they need `types: ["node"]`,
+  // which replaces `$app/types` rather than extending it.
+  //
+  // `#lib` (kit 3's `$lib`) is declared as a subpath import in package.json — that is
+  // what Vite resolves. TypeScript 7 does not apply extension substitution to `imports`
+  // patterns under `moduleResolution: bundler`, so the same mapping is restated here as
+  // `paths` for `tsc`/svelte-check (`$app/tsconfig` ships an empty `paths`; this
+  // replaces it wholesale — `extends` does not merge the two).
+  "extends": "$app/tsconfig",
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
-    "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "skipLibCheck": true,
+    "strict": true,
     "sourceMap": true,
-    "strict": true
-  }
+    "paths": {
+      "#lib": ["./src/lib"],
+      "#lib/*": ["./src/lib/*"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
 }
