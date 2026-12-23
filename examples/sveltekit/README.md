@@ -7,14 +7,14 @@ painting exactly what the server painted.
 
 ## What it demonstrates
 
-| Piece                                                                                                              | Where                                     |
-| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| Browser-only cache init: `await createBlazeKitCache(...)` at module scope, gated on `$app/environment`'s `browser` | `src/hooks.client.ts`, `src/lib/blaze.ts` |
-| Server→client bridge: `makeSnapshotFromRecords(records)` → `data.blaze` in the root load                           | `src/routes/+layout.server.ts`            |
-| Context hand-off: `setBlazeKitContext({ browser, cache, snapshot })`, then `$effect.pre` restore on later loads    | `src/routes/+layout.svelte`               |
-| Compat stores reading through the context — one component, SSR facade in the render, real cache in the browser     | `src/routes/+page.svelte`                 |
-| Identical server HTML and first client pass — no hydration warnings                                                | `e2e/ssr-parity.spec.ts`                  |
-| No wasm, no IndexedDB on the server: the build fails if the server graph carries either, or an unsafe import       | `scripts/check-server-bundle.mjs`         |
+| Piece                                                                                                           | Where                                     |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Browser-only cache init: `await createBlazeKitCache(...)` at module scope, gated on `$app/env`'s `browser`      | `src/hooks.client.ts`, `src/lib/blaze.ts` |
+| Server→client bridge: `makeSnapshotFromRecords(records)` → `data.blaze` in the root load                        | `src/routes/+layout.server.ts`            |
+| Context hand-off: `setBlazeKitContext({ browser, cache, snapshot })`, then `$effect.pre` restore on later loads | `src/routes/+layout.svelte`               |
+| Compat stores reading through the context — one component, SSR facade in the render, real cache in the browser  | `src/routes/+page.svelte`                 |
+| Identical server HTML and first client pass — no hydration warnings                                             | `e2e/ssr-parity.spec.ts`                  |
+| No wasm, no IndexedDB on the server: the build fails if the server graph carries either, or an unsafe import    | `scripts/check-server-bundle.mjs`         |
 
 The whole app shares one module: `src/lib/blaze.ts` top-level-awaits the cache, so every
 importer waits for it and hydration cannot race it. On the server `browser` is `false`,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
 
-  import { browser } from '$app/environment';
+  import { browser } from '$app/env';
   import { setBlazeKitContext } from '@blaze-cache/sveltekit';
 
   import { cache } from '$lib/blaze';
