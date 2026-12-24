@@ -88,13 +88,14 @@ function makeDispatcher(read: () => BlazeErrorHandler | undefined): BlazeErrorHa
  * ```ts
  * const cache = await createCache({ wasm, persistence: { namespace: 'app' } });
  *
+ * // in main.tsx — `rootEl` is whatever Solid's render() mounts into
  * render(
  *   () => (
  *     <BlazeProvider cache={cache} onError={(error, source) => report(error, source)}>
  *       <App />
  *     </BlazeProvider>
  *   ),
- *   document.getElementById('root')!,
+ *   rootEl,
  * );
  * ```
  *
