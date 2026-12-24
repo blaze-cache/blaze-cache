@@ -16,6 +16,7 @@
  * | `useBlaze()` | the installed context (throws when missing) |
  * | `createBlazeValue(key)` | the live value at `key` as an `Accessor` |
  * | `createBlazeQuery(filter)` | a live paged query: `items`/`nextCursor`/`loadMore`/`refresh` |
+ * | `createBlazeAsyncValue(key)` | the tiered pending/ready/error state as an `Accessor` |
  *
  * @packageDocumentation
  */
@@ -31,3 +32,5 @@ export { createBlazeValue } from './value.js';
 export type { CreateBlazeValueOptions } from './value.js';
 export { createBlazeQuery } from './query.js';
 export type { BlazeQueryState, CreateBlazeQueryOptions } from './query.js';
+export { createBlazeAsyncValue } from './async.js';
+export type { CreateBlazeAsyncValueOptions } from './async.js';
