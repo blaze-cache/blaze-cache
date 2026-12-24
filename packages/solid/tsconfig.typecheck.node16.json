@@ -1,0 +1,30 @@
+{
+  // The ESM-consumption leg of the type tests: `moduleResolution: Node16` resolves
+  // `@blaze-cache/solid` through its own `exports` map to the **built** declarations, so
+  // this config runs after `build` (the package's `test` script does both). It is what
+  // catches a broken `exports` entry, a missing `types` condition or a declaration that
+  // only compiles under `Bundler`.
+  //
+  // No `paths`: resolving through them would bypass the very exports map under test.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "Node16",
+    "moduleResolution": "Node16",
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+
+    "noEmit": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["test/**/*.test-d.ts"]
+}
