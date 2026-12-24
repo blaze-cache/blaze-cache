@@ -1,0 +1,56 @@
+{
+  "name": "@blaze-cache/solid",
+  "version": "0.6.0-beta.5",
+  "description": "Solid bindings for Blaze Cache — a client-only provider, signal-backed value and query accessors over the shared subscription multiplexer",
+  "keywords": [
+    "blaze-cache",
+    "cache",
+    "solid",
+    "solid-js",
+    "signals",
+    "accessor",
+    "webassembly",
+    "wasm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blaze-cache/blaze-cache.git",
+    "directory": "packages/solid"
+  },
+  "homepage": "https://blaze-cache.github.io/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@blaze-cache/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "solid-js": "^1.9.0"
+  },
+  "devDependencies": {
+    "@blaze-cache/integration-core": "workspace:*",
+    "expect-type": "^1.2.1",
+    "solid-js": "^1.9.0",
+    "typescript": "^7.0.2"
+  }
+}

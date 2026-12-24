@@ -1,0 +1,25 @@
+{
+  // Type-checks against workspace *sources* (via `paths`), so it works on a clean checkout
+  // without building `@blaze-cache/core` first. Also runs the `expect-type` assertions in
+  // `test/*.test-d.ts` under `moduleResolution: Bundler`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    // Widen it to cover the workspace sources the `paths` below point at; nothing is
+    // emitted anyway.
+    "rootDir": "../..",
+    "paths": {
+      "@blaze-cache/core": ["../../packages/core/src/index.ts"],
+      "@blaze-cache/core/shared": ["../../packages/core/src/shared.ts"],
+      "@blaze-cache/integration-core": ["../../packages/integration-core/src/index.ts"],
+      "@blaze-cache/integration-core/snapshot": ["../../packages/integration-core/src/snapshot.ts"],
+      // Self-reference through the sources: this leg must work on a clean checkout,
+      // before `build` has produced `dist`.
+      "@blaze-cache/solid": ["./src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.test-d.ts"]
+}
