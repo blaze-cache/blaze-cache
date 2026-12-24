@@ -21,10 +21,14 @@
  *      both paths in the message instead of diverging at runtime.
  *   2. **That realpath is the workspace package** (`packages/<name>`), not a `.pnpm`
  *      store path.
- *   3. **Non-vacuous per binding.** Every binding that *declares* the package (as a peer
- *      or a dependency) must actually resolve it in its own graph, exactly once. A check
- *      that passes because the binding stopped declaring — or stopped resolving — the
- *      package would be worse than no check.
+ *   3. **Non-vacuous per binding.** Every workspace project that *declares* the package
+ *      (as a peer or a dependency — under `packages/` or `examples/`) must actually
+ *      resolve it in its own graph, exactly once. A check that passes because the
+ *      binding stopped declaring — or stopped resolving — the package would be worse
+ *      than no check. The examples count because a binding can have no in-`packages/`
+ *      dependant at all: `@blaze-cache/solid`'s only consumer is its example, and an
+ *      example pinning a released copy instead of `workspace:*` would quietly test the
+ *      registry build instead of the tree under review.
  *
  * The guarded packages:
  *
@@ -138,17 +142,20 @@ function collectResolutions(projects, pkg) {
   return resolutions;
 }
 
-/** Workspace packages (name → directory) that declare `pkg` as a peer or a dependency. */
+/** Workspace projects (name → directory) that declare `pkg` as a peer or a dependency. */
 function declaringBindings(pkg) {
   const bindings = [];
-  const packagesDir = join(repoRoot, 'packages');
-  for (const entry of readdirSync(packagesDir)) {
-    const manifest = join(packagesDir, entry, 'package.json');
-    if (!existsSync(manifest)) continue;
-    const json = JSON.parse(readFileSync(manifest, 'utf8'));
-    const declares =
-      json.peerDependencies?.[pkg] !== undefined || json.dependencies?.[pkg] !== undefined;
-    if (declares) bindings.push(json.name);
+  for (const dir of ['packages', 'examples']) {
+    const base = join(repoRoot, dir);
+    if (!existsSync(base)) continue;
+    for (const entry of readdirSync(base)) {
+      const manifest = join(base, entry, 'package.json');
+      if (!existsSync(manifest)) continue;
+      const json = JSON.parse(readFileSync(manifest, 'utf8'));
+      const declares =
+        json.peerDependencies?.[pkg] !== undefined || json.dependencies?.[pkg] !== undefined;
+      if (declares) bindings.push(json.name);
+    }
   }
   return bindings;
 }
@@ -216,8 +223,8 @@ for (const pkg of GUARDED) {
   const bindings = declaringBindings(pkg);
   if (bindings.length === 0) {
     problems.push(
-      `${pkg}: no package under packages/ declares it — the per-binding assertion below ` +
-        `would never run`,
+      `${pkg}: no workspace package or example declares it — the per-binding assertion ` +
+        `below would never run`,
     );
   }
   for (const binding of bindings) {
