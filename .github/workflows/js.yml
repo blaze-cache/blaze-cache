@@ -1,6 +1,6 @@
 # CI for the JavaScript side: the packages under `packages/`.
 #
-# Eight jobs, kept apart on purpose:
+# Ten jobs, kept apart on purpose:
 #
 #   test    — the offline suites on every push/PR. They run against stub adapters and
 #             canned payloads, so they are fully deterministic: no network, no rate limits.
@@ -16,11 +16,18 @@
 #             package supports Svelte 4 and 5, but the workspace installs 5, so this is
 #             the only place the 4.x leg actually runs — and the only place the runes
 #             module is expected to be absent (4.x has neither runes nor compileModule).
+#   solid-19 — the Solid binding's suite with solid-js pinned to the exact 1.9.0 floor.
+#             The peer range is ^1.9.0 and the workspace installs the newest 1.9.x, so
+#             this is the only place the floor itself actually runs. Solid 2.x is out of
+#             scope by design: 2.0 dropped the `solid-js/web` subpath the client-only
+#             guard reads `isServer` from.
 #   browser — the Playwright devtools suites (tests/browser). They need pinned browser
 #             binaries, so they install them in their own job instead of slowing the
 #             offline suites down; the offline job's test step excludes that workspace.
 #   next    — the Next.js example: a production build (with the server-bundle check that
 #             keeps wasm off the server) followed by the Playwright SSR-parity suite.
+#   sveltekit — the SvelteKit example: a production build followed by the same SSR-parity
+#             suite, on the adapter that ships `@blaze-cache/sveltekit`.
 #   bench   — the same-runner A/B gate against the committed baseline.
 #   live    — the opt-in suites against real public APIs, on a nightly cron and manual
 #             dispatch only. GitHub's unauthenticated limit is 60 requests/hour and third
@@ -107,9 +114,12 @@ jobs:
       - name: build wasm
         run: pnpm build:wasm
 
-      # Pass counts from the offline suites: core 149, axios 49, ky 66, react-query 39,
-      # react 41, swr 49, fetch 63, integration-tests 23, vue 31, pinia 28 — plus the
-      # live files, skipped here.
+      # Pass counts from the offline suites (per package, summed across its test
+      # scripts): core 196, integration-core 108, next 51, devtools 54, react 41,
+      # axios 49, ky 66, ofetch 41, fetch 63, swr 49, react-query 39, vue 31,
+      # devtools-react 33, pinia 28, svelte 28, sveltekit 27, solid 18,
+      # integration-tests 23 — plus benchmarks/cache 20 and benchmarks/browser 8 —
+      # and the live files, skipped here.
       # Browser suites run in their own job: they need pinned Playwright browsers installed.
       - name: package tests
         run: pnpm -r --filter '!blaze-cache-browser-tests' test
@@ -305,6 +315,69 @@ jobs:
 
       - name: Svelte binding suite on Svelte 4
         run: pnpm --filter @blaze-cache/svelte test
+
+  # The Solid binding declares `solid-js: ^1.9.0` but the workspace installs the newest
+  # 1.9.x, so the floor itself never runs in the `test` job above — and `^1.9.0` re-pinned
+  # would land on that same 1.9.21, proving nothing. This job pins the exact 1.9.0 floor
+  # in that one workspace and re-runs the suite (conformance, value/query/async behaviour,
+  # package shape, the client-only guard, type tests) against it. Solid 2.x is out of
+  # scope by design: 2.0 dropped `solid-js/web` entirely, which is where this binding
+  # reads `isServer` from, so there is no 2.x leg to write.
+  solid-19:
+    name: solid 1.9 matrix
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch tip
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.15.0
+          WASM_PACK_SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        run: |
+          curl -sSfL -o /tmp/wasm-pack.tar.gz \
+            "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${WASM_PACK_SHA256}  /tmp/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack" \
+            "$HOME/.cargo/bin/wasm-pack"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/wasm-pack" --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: build wasm
+        run: pnpm build:wasm
+
+      # What this suite resolves at build time (core's and integration-core's
+      # declarations) and at run time (their dists). Nothing else is needed — the
+      # binding's own `test` script builds its dist first.
+      - name: Build the packages the solid suite imports
+        run: pnpm --filter @blaze-cache/core build && pnpm --filter @blaze-cache/integration-core build
+
+      # `pnpm add` updates the workspace copy on purpose (the lockfile change is never
+      # committed); it is a mutating command, so the frozen-lockfile default of plain
+      # installs does not apply. The exact `1.9.0` floor rather than `^1.9.0`: a caret
+      # would resolve to the same 1.9.x the workspace already installs and test nothing.
+      - name: Pin solid-js 1.9.0
+        run: pnpm --filter @blaze-cache/solid add -D solid-js@1.9.0
+
+      - name: Solid binding suite on the 1.9.0 floor
+        run: pnpm --filter @blaze-cache/solid test
 
   # Quick performance gate: a same-runner A/B of the PR head against the PR's base. The base
   # run is generated FROM THE BASE REVISION IN THIS SAME JOB, before the head is measured:
