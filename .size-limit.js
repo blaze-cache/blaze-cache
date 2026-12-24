@@ -201,6 +201,20 @@ export default [
     limit: '1.9 kB',
   },
   {
+    name: '@blaze-cache/solid',
+    path: 'packages/solid/dist/index.js',
+    gzip: true,
+    ignore: [
+      'solid-js',
+      'solid-js/web',
+      '@blaze-cache/core',
+      '@blaze-cache/integration-core',
+      '@blaze-cache/integration-core/snapshot',
+    ],
+    // Measured 0.6.0-beta.5-line baseline: 1.45 kB gzipped × 1.15 → 1.7 kB.
+    limit: '1.7 kB',
+  },
+  {
     name: '@blaze-cache/devtools',
     path: 'packages/devtools/dist/index.js',
     gzip: true,
