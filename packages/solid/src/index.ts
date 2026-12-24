@@ -14,6 +14,7 @@
  * | --- | --- |
  * | `BlazeProvider` | the context hand-off; takes a ready-made cache |
  * | `useBlaze()` | the installed context (throws when missing) |
+ * | `createBlazeValue(key)` | the live value at `key` as an `Accessor` |
  *
  * @packageDocumentation
  */
@@ -25,3 +26,5 @@ export type {
   BlazeErrorSource,
   BlazeProviderProps,
 } from './context.js';
+export { createBlazeValue } from './value.js';
+export type { CreateBlazeValueOptions } from './value.js';
