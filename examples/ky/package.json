@@ -14,7 +14,7 @@
     "@blaze-cache/core": "workspace:*",
     "@blaze-cache/devtools-react": "workspace:*",
     "@blaze-cache/ky": "workspace:*",
-    "ky": "^2.2.0",
+    "ky": "^2.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
