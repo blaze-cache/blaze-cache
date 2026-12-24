@@ -15,6 +15,7 @@
  * | `BlazeProvider` | the context hand-off; takes a ready-made cache |
  * | `useBlaze()` | the installed context (throws when missing) |
  * | `createBlazeValue(key)` | the live value at `key` as an `Accessor` |
+ * | `createBlazeQuery(filter)` | a live paged query: `items`/`nextCursor`/`loadMore`/`refresh` |
  *
  * @packageDocumentation
  */
@@ -28,3 +29,5 @@ export type {
 } from './context.js';
 export { createBlazeValue } from './value.js';
 export type { CreateBlazeValueOptions } from './value.js';
+export { createBlazeQuery } from './query.js';
+export type { BlazeQueryState, CreateBlazeQueryOptions } from './query.js';
