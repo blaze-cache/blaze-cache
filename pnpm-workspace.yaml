@@ -21,3 +21,8 @@ overrides:
   # sourceMappingURL issues (arbitrary file read, path traversal). Transitive via
   # next (the Next binding's peer and the example); 8.5.x is semver-compatible.
   postcss: '^8.5.18'
+  # GHSA-wp8c-jm64-5g84: parse5 < 8.1.1 has a low-surrogate pairing DoS.
+  # Transitive via vite-plugin-solid -> babel-preset-solid, which pins ^7.1.2
+  # with no 7.x patch available, so the range is forced to the fixed 8.x line.
+  # jsdom already resolves to 8.1.1, so this collapses the workspace to one copy.
+  parse5: '^8.1.1'
