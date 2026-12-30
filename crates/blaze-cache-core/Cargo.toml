@@ -14,4 +14,4 @@ web-time = { workspace = true }
 # Inline-capable containers: a write with ≤2 tags pays no heap allocation for its tag list,
 # which is the common case, and a node carries its own ids the same way. `Vec` falls back
 # automatically past the inline capacity, so the API never changes.
-smallvec = { version = "1", features = ["serde"] }
+smallvec = { version = "2", features = ["serde"] }
