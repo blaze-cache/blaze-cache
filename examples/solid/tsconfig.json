@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // vite-plugin-solid's babel pass does the real JSX transform; `preserve` keeps tsc in
+    // type-checking mode only, with `jsxImportSource` pointing the checker at solid-js's
+    // own JSX namespace (lowercase elements, `class`, `onclick` semantics).
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "types": ["vite/client", "node"],
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    // Resolve the workspace packages through their built output, exactly as a consumer would.
+    "paths": {}
+  },
+  "include": ["src", "vite.config.ts"]
+}
