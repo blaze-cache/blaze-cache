@@ -46,6 +46,12 @@
  *     would still *meet* in one context — which is exactly the danger: a second copy is
  *     normally a second version, and two versions would cooperate through the same
  *     context with no error anywhere. One copy per graph keeps that impossible.
+ *   - `@blaze-cache/solid` — the binding's provider is a plain Solid context created at
+ *     module scope: two copies mean `<BlazeProvider>` from one and `useBlaze()` from the
+ *     other, which throws "no Blaze context found" for a provider that *is* on the page —
+ *     the misleading failure this check exists to prevent. Its only consumer today is
+ *     `examples/solid`, so the non-vacuous leg is also what keeps that example pinned to
+ *     `workspace:*` instead of quietly testing a released copy.
  *
  * Run directly (`node scripts/check-duplicate-instances.mjs`) or through
  * `pnpm check:duplicates`. Exit 0 = one copy per graph; exit 1 = a duplicate, with the
@@ -65,6 +71,7 @@ const GUARDED = [
   '@blaze-cache/react',
   '@blaze-cache/vue',
   '@blaze-cache/svelte',
+  '@blaze-cache/solid',
 ];
 
 /** Every field a `pnpm ls` node (or project) can hang dependencies off. */
