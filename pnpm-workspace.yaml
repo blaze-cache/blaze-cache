@@ -26,3 +26,24 @@ overrides:
   # with no 7.x patch available, so the range is forced to the fixed 8.x line.
   # jsdom already resolves to 8.1.1, so this collapses the workspace to one copy.
   parse5: '^8.1.1'
+  # GHSA-8862-65x6-997w / GHSA-25qv-j4h4-x525: ws >=8.0.0 <8.23.4 has two DoS
+  # paths (unaborted decompression, event-loop blocking when parsing frames).
+  # Transitive via happy-dom (vitest, dev-only, never shipped); happy-dom's ^8.x
+  # range accepts the patched line.
+  ws: '^8.23.4'
+  # GHSA-2xrw-5p2q-h55j: js-yaml >=4.0.0 <4.3.3 has uncontrolled resource
+  # consumption in schema parsing. Transitive via cosmiconfig -> commitlint
+  # (dev-only); 4.3.x is semver-compatible.
+  js-yaml: '^4.3.3'
+  # GHSA-26pv-57r2-4g6r: axios <1.22.0 lets allowAbsoluteUrls bypass the
+  # base-URL check and redirect requests. Direct dev dependency of the axios
+  # binding and the integration suite; 1.22.x is semver-compatible.
+  axios: '^1.22.0'
+  # GHSA-p9q2-3w37-w9wr + GHSA-49wm-jrhm-7jr8 + GHSA-2mvf-44v5-7m6v +
+  # GHSA-69rp-mmxg-f33g: minimatch 11.0.x has four advisories (compile-time
+  # DoS, two cache-poisoning paths, DFA cache eviction). Transitive via eslint
+  # (dev-only); 11.0.25 covers all four.
+  minimatch: '^11.0.25'
+  # GHSA-69rp-mmxg-f33g (companion to the minimatch advisory): the glob-match
+  # DFA cache it shares. Transitive via minimatch 11.0.x.
+  '@isaacs/nonrecursive-glob-match': '^1.1.11'
