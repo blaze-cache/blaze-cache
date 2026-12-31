@@ -137,6 +137,12 @@ jobs:
       - name: duplicate-instance check
         run: pnpm check:duplicates
 
+      # The 0.6.0 group (root + eight packages + INTEGRATION_CORE_VERSION) and the frozen
+      # 0.5.0 line (nine packages + Cargo) must each sit on exactly one version — a file
+      # missed in a bump would otherwise publish a split group with diverging peers.
+      - name: version lockstep check
+        run: pnpm check:versions
+
   # The React binding declares `react: ^18.2 || ^19` but the workspace installs React 19,
   # so the 18 leg never runs in the `test` job above. This job re-pins React 18 in that one
   # workspace and re-runs its suite (conformance, StrictMode/transition cleanup, Suspense,
