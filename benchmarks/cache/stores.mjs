@@ -9,8 +9,9 @@
  *
  * The suite measures **blaze against previous versions of blaze**, not against other
  * libraries: every registry entry is a `@blaze-cache/core` configuration (plain, opt-in
- * JS-authoritative storage, zero-copy bytes, persistence, tiered), so a run's rows are
- * like-for-like modes of one implementation and a release A/B compares them across trees.
+ * JS-authoritative storage, zero-copy bytes, persistence, tiered, and the query indexes +
+ * one live subscription a mounted binding holds), so a run's rows are like-for-like modes
+ * of one implementation and a release A/B compares them across trees.
  *
  * Every adapter exposes the same synchronous surface — `get`, `set(key, value, options?)`,
  * `delete`, `size`, `clear`, `dispose` — as a one-call-deep class wrapper.
@@ -21,6 +22,7 @@
  * for IndexedDB on Node.
  */
 import { createCache } from '@blaze-cache/core';
+import { subscribeValue } from '@blaze-cache/integration-core';
 
 // ------------------------------------------------------------------ stores
 
@@ -329,6 +331,52 @@ export class BlazeTieredAdapter extends BlazeAdapter {
   }
 }
 
+/**
+ * Blaze as a **mounted binding** sees it (0.6.0-rc.1): the opt-in query indexes on and one
+ * live value subscription through the shared multiplexer — the two costs a framework
+ * binding pays on top of the plain cache the moment a component subscribes. The row runs
+ * the identical load beside plain blaze, so the gap between the two rows is that mounted
+ * overhead, gated by `bench:ci` like every other blaze mode.
+ */
+export class BlazeBindingAdapter extends BlazeAdapter {
+  #raw;
+  #unsubscribe;
+
+  constructor(cache, unsubscribe) {
+    super(cache);
+    this.#raw = cache;
+    this.#unsubscribe = unsubscribe;
+  }
+
+  static async create({ capacity, wasm } = {}) {
+    const cache = await createCache({
+      ...(wasm === undefined ? {} : { wasm }),
+      persistence: false,
+      capacity,
+      // What a query-capable binding turns on: the key/tag/expiry indexes `query()` reads.
+      indexes: true,
+    });
+    const observed = observe(cache);
+    // One live subscription on the key space the workloads actually write — a mounted
+    // component's cheapest real shape. The listener is a noop: what is measured is the
+    // dispatch the multiplexer does, not a consumer's render.
+    const unsubscribe = subscribeValue(observed, 'key:0', () => {});
+    return new BlazeBindingAdapter(observed, unsubscribe);
+  }
+
+  /** The raw cache — the teardown probe reads `multiplexerStats` off it. */
+  get rawCache() {
+    return this.#raw;
+  }
+
+  dispose() {
+    // Unsubscribe first: a view left registered on a disposed cache is exactly the leak
+    // this row must not hide.
+    this.#unsubscribe();
+    return super.dispose();
+  }
+}
+
 // ----------------------------------------------------------- observation hook
 
 /**
@@ -384,6 +432,14 @@ export function buildRegistry({ wasmProvider } = {}) {
     'blaze-tiered': {
       label: 'blaze-cache + tiered',
       create: async ({ capacity }) => BlazeTieredAdapter.create({ capacity, wasm: await wasm() }),
+    },
+    // A mounted binding (0.6.0-rc.1): query indexes on and one live value subscription
+    // through the shared multiplexer — the incremental cost a framework binding pays on
+    // top of plain blaze. Measured beside plain blaze in the hot-path scenarios, so
+    // `bench:ci` gates the mounted overhead against the previous release.
+    'blaze-binding': {
+      label: 'blaze-cache + binding',
+      create: async ({ capacity }) => BlazeBindingAdapter.create({ capacity, wasm: await wasm() }),
     },
   };
 

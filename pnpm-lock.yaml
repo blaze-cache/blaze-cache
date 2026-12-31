@@ -83,6 +83,9 @@ importers:
       '@blaze-cache/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@blaze-cache/integration-core':
+        specifier: workspace:*
+        version: link:../../packages/integration-core
 
   examples/axios:
     dependencies:
