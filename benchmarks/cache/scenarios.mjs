@@ -8,17 +8,18 @@
  * of `i % n`: cheaper, and identically cheaper for everyone.
  *
  * The suite measures **blaze against previous versions of blaze** — never against other
- * libraries. Each scenario therefore runs only blaze configurations (plain blaze, and the
- * tiered/persistence variants where the feature applies); a release A/B runs this same suite
- * on two trees (the previous release in a worktree, the current one here) and compares the
- * rows, which is what makes a number like "0.5.0-rc.1 vs 0.4.0" honest.
+ * libraries. Each scenario therefore runs only blaze configurations (plain blaze, the
+ * tiered/persistence variants where the feature applies, and the binding-mounted variant in
+ * the two load scenarios); a release A/B runs this same suite on two trees (the previous
+ * release in a worktree, the current one here) and compares the rows, which is what makes a
+ * number like "0.5.0-rc.1 vs 0.4.0" honest.
  *
  * `probe` is the correctness guarantee. It runs on a freshly built adapter, before any
  * timing, and returns observations that the runner requires to be **deeply equal across
- * every adapter in the scenario**. With more than one variant (plain vs tiered) that
- * equality is the invariant that tiered bookkeeping does not change observable behaviour;
- * a missing method or an adapter silently storing nothing would surface there as a failed
- * assertion instead of as a suspicious-looking benchmark result.
+ * every adapter in the scenario**. With more than one variant (plain vs tiered vs binding)
+ * that equality is the invariant that tiered bookkeeping does not change observable
+ * behaviour; a missing method or an adapter silently storing nothing would surface there
+ * as a failed assertion instead of as a suspicious-looking benchmark result.
  *
  * `mixed-90-10` and `full-featured` run the **same load plan** and differ only in that the
  * latter puts a deadline and a tag on each write and retires a tag periodically. Their gap is
@@ -242,11 +243,12 @@ export function buildScenarios(options = {}) {
       id: 'mixed-90-10',
       category: 'control',
       title: '90% reads / 10% writes under capacity pressure',
-      adapters: ['blaze', 'blaze-tiered'],
+      adapters: ['blaze', 'blaze-tiered', 'blaze-binding'],
       notes: [
         'The control for `full-featured`: same load plan, no deadline and no tags on the writes.',
         'Reads from a hot half, writes to a cold half of a `2 × capacity` key space, so the bounded cache evicts continuously.',
         'The tiered row runs the identical load with the 0.5.0 offline-storage bookkeeping on — the gap between the two rows is that bookkeeping.',
+        'The binding row runs it with the query indexes and one live subscription a mounted component holds — the gap to plain blaze is that mounted overhead.',
         sizeNote,
       ],
       setup: fill,
@@ -271,10 +273,11 @@ export function buildScenarios(options = {}) {
       id: 'full-featured',
       category: 'headline',
       title: 'the same load, with TTL and tags on every write',
-      adapters: ['blaze', 'blaze-tiered'],
+      adapters: ['blaze', 'blaze-tiered', 'blaze-binding'],
       notes: [
         'The headline: what does a bounded, expiring, tag-invalidatable cache cost?',
         `Identical to \`mixed-90-10\` except each write carries a one-hour deadline and one of ${TAG_COUNT} tags, and a tag is retired every ${cycle} iterations.`,
+        'The binding row runs it with the query indexes and one live subscription a mounted component holds — the gap to plain blaze is that mounted overhead.',
         sizeNote,
       ],
       setup: fill,
