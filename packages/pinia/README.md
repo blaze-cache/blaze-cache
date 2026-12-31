@@ -23,6 +23,13 @@ This is persistence, not a state manager: your store stays the source of truth w
 open, Pinia DevTools still sees every mutation, and a store that never declares `blaze` is
 untouched — no listener, no key, no write.
 
+Like every binding in the 0.6.0 line, this wraps **the cache itself**, not a query
+library. If you already run TanStack Query or SWR, their adapters —
+[`@blaze-cache/react-query`](https://www.npmjs.com/package/@blaze-cache/react-query) and
+[`@blaze-cache/swr`](https://www.npmjs.com/package/@blaze-cache/swr) — mirror _those
+libraries'_ query caches through Blaze and are the better fit; this package is for the
+store-shaped part of the app.
+
 ## Install
 
 ```sh

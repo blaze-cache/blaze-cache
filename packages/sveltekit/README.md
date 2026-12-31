@@ -22,6 +22,12 @@ This package never serialises, transports or redacts anything itself: the server
 builds the snapshot, SvelteKit's `data` carries it, and this package stages it beside the
 client cache (or wraps it in the server facade) on the other side.
 
+Like every binding in the 0.6.0 line, it wraps **the cache itself**, not a query library.
+If you already run TanStack Query or SWR, their adapters —
+[`@blaze-cache/react-query`](https://www.npmjs.com/package/@blaze-cache/react-query) and
+[`@blaze-cache/swr`](https://www.npmjs.com/package/@blaze-cache/swr) — mirror _those
+libraries'_ query caches through Blaze and are the better fit.
+
 ## Install
 
 ```sh

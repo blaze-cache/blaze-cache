@@ -12,6 +12,13 @@ There is no cache on the server. A server component or route handler passes plai
 through `makeSnapshotFromRecords()` from `@blaze-cache/integration-core/snapshot`, and the
 client provider restores them before first paint.
 
+Like every binding in the 0.6.0 line, this wraps **the cache itself**, not a query
+library: `cache.set` is the write and the hooks are the read. If you already run TanStack
+Query or SWR, their adapters — [`@blaze-cache/react-query`](https://www.npmjs.com/package/@blaze-cache/react-query)
+and [`@blaze-cache/swr`](https://www.npmjs.com/package/@blaze-cache/swr) — mirror _those
+libraries'_ query caches through Blaze and are the better fit; this package is for apps
+where the cache is the data layer.
+
 ## Entry points
 
 | Import                    | What you get                                                                                                |
