@@ -9,6 +9,7 @@
     "test": "(test -f ../../packages/core/dist/index.js || pnpm --filter @blaze-cache/core build) && node --test"
   },
   "dependencies": {
-    "@blaze-cache/core": "workspace:*"
+    "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/integration-core": "workspace:*"
   }
 }
