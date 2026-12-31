@@ -34,7 +34,7 @@ libraries'_ query caches through Blaze and are the better fit.
 npm install @blaze-cache/sveltekit   # svelte ^5, @blaze-cache/svelte and @blaze-cache/integration-core are peer dependencies
 ```
 
-`@beta` is npm's dist-tag for prereleases; append it to install a prerelease instead of
+`@rc` is npm's dist-tag for prereleases; append it to install a prerelease instead of
 this stable release.
 
 - **ESM only**, `sideEffects: false`.

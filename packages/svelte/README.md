@@ -30,7 +30,7 @@ that read and write the cache directly.
 npm install @blaze-cache/svelte   # svelte ^4.2 || ^5 and @blaze-cache/integration-core are peer dependencies
 ```
 
-`@beta` is npm's dist-tag for prereleases; append it to install a prerelease instead of
+`@rc` is npm's dist-tag for prereleases; append it to install a prerelease instead of
 this stable release.
 
 - **ESM only**, `sideEffects: false`.

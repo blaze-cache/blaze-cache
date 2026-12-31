@@ -36,7 +36,7 @@ store-shaped part of the app.
 npm install @blaze-cache/pinia   # pinia ^2 || ^3, vue ^3.5 and @blaze-cache/vue are peer dependencies
 ```
 
-`@beta` is npm's dist-tag for prereleases; append it to install a prerelease instead of
+`@rc` is npm's dist-tag for prereleases; append it to install a prerelease instead of
 this stable release.
 
 - **ESM only**, `sideEffects: false`.
