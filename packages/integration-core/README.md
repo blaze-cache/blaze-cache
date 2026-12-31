@@ -29,7 +29,7 @@ is the React binding built on top of it.
 npm install @blaze-cache/integration-core @blaze-cache/core
 ```
 
-`@beta` is npm's dist-tag for prereleases; append it to install a prerelease
+`@rc` is npm's dist-tag for prereleases; append it to install a prerelease
 instead of this stable release.
 
 - **ESM only**, `sideEffects: false`, zero runtime dependencies beyond `@blaze-cache/core`.

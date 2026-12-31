@@ -37,7 +37,7 @@ npm install @blaze-cache/next @blaze-cache/react @blaze-cache/integration-core
 # next (^14.2 || ^15), react (^18.2 || ^19) and @blaze-cache/core are peer dependencies
 ```
 
-`@beta` is npm's dist-tag for prereleases; append it to install a prerelease instead of
+`@rc` is npm's dist-tag for prereleases; append it to install a prerelease instead of
 this stable release.
 
 - **ESM only**, `sideEffects: false`.

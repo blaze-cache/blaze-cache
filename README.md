@@ -123,7 +123,7 @@ npm install @blaze-cache/swr           # stable — 0.5.0
 0.5.0 line; append `@rc` or `@beta` to any of them to install a prerelease instead.
 
 The framework bindings are on the **0.6.0 line**, which has no stable release yet —
-append `@rc` for the release candidate (`@beta` for the current beta):
+append `@rc` for the release candidate (`@beta` for the earlier beta line):
 
 ```sh
 npm install @blaze-cache/react@rc
