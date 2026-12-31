@@ -17,7 +17,7 @@
     "@blaze-cache/react-query": "workspace:*",
     "@blaze-cache/swr": "workspace:*",
     "axios": "^1.21.1",
-    "ky": "^2.2.0",
+    "ky": "^2.3.0",
     "ofetch": "^1.5.1"
   }
 }
