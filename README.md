@@ -70,6 +70,7 @@ Reads and writes are **synchronous**: the wasm module is instantiated once durin
   - [TanStack Query](#tanstack-query)
     - [Full API](#full-api)
     - [Round trip](#round-trip)
+- [Framework bindings](#framework-bindings)
 - [Sharing one cache](#sharing-one-cache)
 - [Loading the wasm](#loading-the-wasm)
   - [Default: let the package resolve it](#default-let-the-package-resolve-it)
@@ -84,17 +85,25 @@ Reads and writes are **synchronous**: the wasm module is instantiated once durin
 
 ## Packages
 
-| Package                                                  | Purpose                                                                                   |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [`@blaze-cache/core`](packages/core)                     | The cache itself: SIEVE eviction, TTLs, tags, stats, IndexedDB persistence                |
-| [`@blaze-cache/axios`](packages/axios)                   | An axios adapter that caches HTTP responses (honouring `Cache-Control`)                   |
-| [`@blaze-cache/fetch`](packages/fetch)                   | A drop-in `fetch()` replacement with automatic HTTP caching                               |
-| [`@blaze-cache/ky`](packages/ky)                         | A `ky.extend` hook (`beforeRequest`/`afterResponse`) that caches HTTP responses           |
-| [`@blaze-cache/ofetch`](packages/ofetch)                 | Caches `ofetch`/`$fetch` responses with the same `Cache` (`HIT`/`MISS`, `Cache-Control`)  |
-| [`@blaze-cache/react-query`](packages/react-query)       | TanStack Query v5 mirror + a `useQuery` that paints instantly from cache                  |
-| [`@blaze-cache/swr`](packages/swr)                       | SWR middleware + `useSWR` that paints instantly from cache and persists fetches           |
-| [`@blaze-cache/devtools`](packages/devtools)             | Zero-cost observability: registry, versioned snapshots, safe summaries, live event feed   |
-| [`@blaze-cache/devtools-react`](packages/devtools-react) | React panel + headless `useDevtools()` hook, tab-attributed actions and paged entry table |
+| Package                                                      | Purpose                                                                                   |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| [`@blaze-cache/core`](packages/core)                         | The cache itself: SIEVE eviction, TTLs, tags, stats, IndexedDB persistence                |
+| [`@blaze-cache/axios`](packages/axios)                       | An axios adapter that caches HTTP responses (honouring `Cache-Control`)                   |
+| [`@blaze-cache/fetch`](packages/fetch)                       | A drop-in `fetch()` replacement with automatic HTTP caching                               |
+| [`@blaze-cache/ky`](packages/ky)                             | A `ky.extend` hook (`beforeRequest`/`afterResponse`) that caches HTTP responses           |
+| [`@blaze-cache/ofetch`](packages/ofetch)                     | Caches `ofetch`/`$fetch` responses with the same `Cache` (`HIT`/`MISS`, `Cache-Control`)  |
+| [`@blaze-cache/react-query`](packages/react-query)           | TanStack Query v5 mirror + a `useQuery` that paints instantly from cache                  |
+| [`@blaze-cache/swr`](packages/swr)                           | SWR middleware + `useSWR` that paints instantly from cache and persists fetches           |
+| [`@blaze-cache/integration-core`](packages/integration-core) | The framework-free runtime every binding shares: keys, tags, multiplexer, snapshot bridge |
+| [`@blaze-cache/react`](packages/react)                       | React provider and reactive value/query/async hooks over the shared multiplexer           |
+| [`@blaze-cache/next`](packages/next)                         | Next.js App Router: server snapshot into the client cache, hydration gate, tagged fetch   |
+| [`@blaze-cache/vue`](packages/vue)                           | Vue 3.5 composables (`useBlazeValue`, `useBlazeQuery`) over one shared plugin             |
+| [`@blaze-cache/pinia`](packages/pinia)                       | Pinia stores backed by the cache — bidirectional over one key, across tabs                |
+| [`@blaze-cache/svelte`](packages/svelte)                     | Svelte 5 `blazeStore` / `blazeQueryStore`, runes and classic stores                       |
+| [`@blaze-cache/sveltekit`](packages/sveltekit)               | SvelteKit SSR split: `hooks.client.ts` init, layout hand-off, server facade               |
+| [`@blaze-cache/solid`](packages/solid)                       | Solid 1.9 signals, client-only by contract (throws during a server render)                |
+| [`@blaze-cache/devtools`](packages/devtools)                 | Zero-cost observability: registry, versioned snapshots, safe summaries, live event feed   |
+| [`@blaze-cache/devtools-react`](packages/devtools-react)     | React panel + headless `useDevtools()` hook, tab-attributed actions and paged entry table |
 
 ## Installation
 
@@ -112,6 +121,22 @@ npm install @blaze-cache/swr           # stable — 0.5.0
 
 `pnpm add …` and `yarn add …` are equivalent. These commands install the stable
 0.5.0 line; append `@rc` or `@beta` to any of them to install a prerelease instead.
+
+The framework bindings are on the **0.6.0 line**, which has no stable release yet —
+append `@rc` for the release candidate (`@beta` for the current beta):
+
+```sh
+npm install @blaze-cache/react@rc
+npm install @blaze-cache/next@rc
+npm install @blaze-cache/vue@rc
+npm install @blaze-cache/pinia@rc
+npm install @blaze-cache/svelte@rc
+npm install @blaze-cache/sveltekit@rc
+npm install @blaze-cache/solid@rc
+```
+
+Every binding also peers on `@blaze-cache/integration-core`; npm 7+ and pnpm install that
+peer for you.
 
 | Package                    | Expects as a peer dependency                    |
 | -------------------------- | ----------------------------------------------- |
@@ -1206,6 +1231,42 @@ const dehydratedState = dehydrateBlazeQueryClient(cache);
 // Client: restore into the synced client, then keep persisting afterwards.
 hydrateBlazeQueryClient(cache, queryClient, dehydratedState, { tags: ['ssr', `user:${userId}`] });
 ```
+
+## Framework bindings
+
+The 0.6.0 line adds direct bindings for the major frameworks: a provider, reactive hooks
+or composables, and the imperative verbs — all over the shared subscription multiplexer
+in [`@blaze-cache/integration-core`](packages/integration-core). Any number of components,
+providers and other frameworks on the same page still hold exactly one wildcard listener
+per cache, and the last unmount removes it.
+
+| Package                                        | Framework          | What you get                                                                                                     |
+| ---------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| [`@blaze-cache/react`](packages/react)         | React 18/19        | `BlazeProvider`, `useBlazeValue`, `useBlazeQueryState`, `useBlazeAsyncValue`, `useBlazeSet`/`Flush`/`Invalidate` |
+| [`@blaze-cache/next`](packages/next)           | Next.js App Router | `BlazeCacheProvider` + `useBlazeHydrated()`, server records restored before first paint, `withBlazeFetch`        |
+| [`@blaze-cache/vue`](packages/vue)             | Vue 3.5            | `createBlazePlugin`, `useBlazeValue`, `useBlazeQuery`, `useBlazeTag`                                             |
+| [`@blaze-cache/pinia`](packages/pinia)         | Pinia 2/3          | a `blaze` option on a store: write-through to the cache, patched back — never over an edit in progress           |
+| [`@blaze-cache/svelte`](packages/svelte)       | Svelte 5           | `blazeStore`, `blazeQueryStore` — runes (`$state.raw`) and classic stores                                        |
+| [`@blaze-cache/sveltekit`](packages/sveltekit) | SvelteKit          | `createBlazeKitCache`, `BlazeKitServerCache` — server snapshot, `data` hand-off, client staging                  |
+| [`@blaze-cache/solid`](packages/solid)         | Solid 1.9          | `BlazeProvider`, `createBlazeValue`, `createBlazeQuery`, `createBlazeAsyncValue` — client-only by contract       |
+
+**Bindings vs the query adapters — two different jobs:**
+
+| Package                                            | Wraps                      | You reach for it when                                                                              |
+| -------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`@blaze-cache/react-query`](packages/react-query) | TanStack Query v5          | you already use `useQuery` and want it persisted                                                   |
+| [`@blaze-cache/swr`](packages/swr)                 | SWR                        | you already use `useSWR` and want it persisted                                                     |
+| **the bindings above**                             | nothing — the cache itself | you want the cache to _be_ your data layer: subscribe by key, page a query, react to invalidations |
+
+`@blaze-cache/react-query` and `@blaze-cache/swr` mirror _those libraries'_ query caches
+through Blaze. A binding has no third-party query layer: `cache.set` is the write, the
+value hook is the read, and a mutation is what you make of it. If you already run TanStack
+Query or SWR, keep them and use their adapter — reach for a binding when the cache itself
+is the data layer, or for the store-shaped parts of the app (a Pinia or Svelte store is
+exactly that).
+
+Each binding's package README is the reference: install, peer versions, SSR rules and the
+per-framework conformance guarantees.
 
 ## Sharing one cache
 
