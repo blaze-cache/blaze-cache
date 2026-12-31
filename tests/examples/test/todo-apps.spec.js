@@ -16,7 +16,12 @@ for (const app of TODO_APPS) {
       await page.goto(urlFor(app.name, app.port));
       await expect(page.getByPlaceholder('new todo')).toBeVisible();
       // The seed list arrives from the fake API (or the local seed) through the cache.
-      await expect(page.getByText(app.seed)).toBeVisible();
+      if (app.seedTotal) {
+        await expect(page.getByText(new RegExp(`of ${app.seedTotal} shown`))).toBeVisible();
+        await expect(page.getByRole('listitem').first()).toBeVisible();
+      } else {
+        await expect(page.getByText(app.seed)).toBeVisible();
+      }
 
       const added = `e2e ${app.name} round trip`;
       await addTodo(page, added);
