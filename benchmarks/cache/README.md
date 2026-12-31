@@ -34,15 +34,19 @@ Each scenario picks the blaze configuration(s) relevant to it:
 | --------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
 | `blaze-cache`               | Rust core, through wasm                        | every scenario — the row every A/B compares            |
 | `blaze-cache + tiered`      | core + tiered offline-storage bookkeeping      | `mixed-90-10`, `full-featured` (the feature scenarios) |
+| `blaze-cache + binding`     | core + query indexes + one live subscription   | `mixed-90-10`, `full-featured` (the load scenarios)    |
 | `blaze-cache + persistence` | core + real write-through layer                | `persistence-flush`, `hydration`                       |
 | `blaze-cache (js storage)`  | opt-in JS-authoritative mode (`storage: 'js'`) | `--stage2` only                                        |
 | `blaze-cache (bytes)`       | opt-in zero-copy byte value path               | `--stage2` only, bytes payloads                        |
 
 The tiered row exists so the offline-storage bookkeeping added in 0.5.0 is measured beside
 plain blaze on the identical load — the gap between the two rows is exactly that
-bookkeeping, and `bench:ci` gates it against regressing further. Where a scenario has a
+bookkeeping, and `bench:ci` gates it against regressing further. The binding row does the
+same for the mounted overhead a framework binding pays: the opt-in query indexes plus one
+live value subscription through the shared multiplexer, held for the whole run like a
+mounted component holds them. Where a scenario has a
 single adapter its `vs best` column reads `1.00x`; the column only carries information in
-the two-variant scenarios.
+the multi-variant scenarios.
 
 ## Payload matrix
 
@@ -61,18 +65,18 @@ Ten: three diagnostics, one control, the headline, five scenario types added in 
 `overwrite`, `get-with-ttl` and `set-with-tags` were folded into the headline — they measured
 TTL and tags _in isolation_, and their story is now told by the control/headline pair.
 
-| Scenario                 | Adapters              | What it measures                                                          |
-| ------------------------ | --------------------- | ------------------------------------------------------------------------- |
-| `fill`                   | blaze                 | cold insert of `capacity` distinct keys                                   |
-| `get-hit`                | blaze                 | random reads over the resident set                                        |
-| `get-miss`               | blaze                 | reads from a disjoint namespace, against a full cache                     |
-| `mixed-90-10`            | blaze, blaze + tiered | 90/10 hot-read/cold-write under pressure — **the control**                |
-| `full-featured`          | blaze, blaze + tiered | the same load plus TTL, tags and periodic invalidation — **the headline** |
-| `ttl-churn`              | blaze                 | lazy expiry reclamation on every read                                     |
-| `eviction-pressure`      | blaze                 | a reclaim on every write into a full cache                                |
-| `tag-invalidation-scale` | blaze                 | a 128-tag index under a background read load                              |
-| `persistence-flush`      | blaze + persistence   | a whole 10 000-record flush (reported per record)                         |
-| `hydration`              | blaze + persistence   | restoring 10 000 stored records (reported per record)                     |
+| Scenario                 | Adapters               | What it measures                                                          |
+| ------------------------ | ---------------------- | ------------------------------------------------------------------------- |
+| `fill`                   | blaze                  | cold insert of `capacity` distinct keys                                   |
+| `get-hit`                | blaze                  | random reads over the resident set                                        |
+| `get-miss`               | blaze                  | reads from a disjoint namespace, against a full cache                     |
+| `mixed-90-10`            | blaze, tiered, binding | 90/10 hot-read/cold-write under pressure — **the control**                |
+| `full-featured`          | blaze, tiered, binding | the same load plus TTL, tags and periodic invalidation — **the headline** |
+| `ttl-churn`              | blaze                  | lazy expiry reclamation on every read                                     |
+| `eviction-pressure`      | blaze                  | a reclaim on every write into a full cache                                |
+| `tag-invalidation-scale` | blaze                  | a 128-tag index under a background read load                              |
+| `persistence-flush`      | blaze + persistence    | a whole 10 000-record flush (reported per record)                         |
+| `hydration`              | blaze + persistence    | restoring 10 000 stored records (reported per record)                     |
 
 The persistence pair is async: one timed operation is the whole batch, divided by the record
 count so its `ns/op` is comparable to the point operations. blaze uses its real write-through
@@ -116,8 +120,9 @@ runner** before the PR head is measured, so laptop-vs-hosted-runner drift cannot
   the `clear()` that makes each batch a genuine cold fill.
 - **Equivalence is asserted before anything is timed.** Each variant is built fresh and
   asked for its `probe` observations, which must be _deeply equal_ across all of them —
-  for the two-variant scenarios that is the invariant that tiered bookkeeping does not
-  change observable behaviour. A missing method, an option silently ignored or an adapter
+  for the multi-variant scenarios that is the invariant that tiered bookkeeping or a live
+  subscription does not change observable behaviour. A missing method, an option silently
+  ignored or an adapter
   storing nothing fails here, loudly, rather than quietly producing a flattering number.
   The smoke tests include a case that _proves the guard still rejects_ an unequal pair.
 - **Every `op` returns what it read.** Not decoration: a discarded `get` is a pure read
