@@ -34,15 +34,28 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: { trace: 'on-first-retry' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: EXAMPLES.map(([name, port]) => ({
-    command:
-      `pnpm --filter blaze-cache-example-${name} build && ` +
-      // `--host 127.0.0.1`: vite preview binds `localhost` as IPv6-only on macOS, while
-      // the url below polls IPv4 — without it the server "starts" but never answers.
-      `pnpm --filter blaze-cache-example-${name} exec vite preview --host 127.0.0.1 ` +
-      `--port ${port} --strictPort`,
-    url: `http://127.0.0.1:${port}`,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-  })),
+  webServer: [
+    ...EXAMPLES.map(([name, port]) => ({
+      command:
+        `pnpm --filter blaze-cache-example-${name} build && ` +
+        // `--host 127.0.0.1`: vite preview binds `localhost` as IPv6-only on macOS, while
+        // the url below polls IPv4 — without it the server "starts" but never answers.
+        `pnpm --filter blaze-cache-example-${name} exec vite preview --host 127.0.0.1 ` +
+        `--port ${port} --strictPort`,
+      url: `http://127.0.0.1:${port}`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+    })),
+    {
+      // The cross-framework harness: React + Vue over one cache, built and previewed
+      // from this package's own vite (it is not a workspace example).
+      command:
+        'pnpm --filter blaze-cache-example-tests build:harness && ' +
+        'pnpm --filter blaze-cache-example-tests exec vite preview ' +
+        '--config harness/vite.config.js --host 127.0.0.1 --port 4190 --strictPort',
+      url: 'http://127.0.0.1:4190',
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+    },
+  ],
 });

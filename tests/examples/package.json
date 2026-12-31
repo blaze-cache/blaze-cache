@@ -5,6 +5,7 @@
   "description": "Playwright suite that runs every example in Chromium against its production build (0.6.0 Stage 6 browser gate)",
   "type": "module",
   "scripts": {
+    "build:harness": "vite build --config harness/vite.config.js",
     "test": "playwright test"
   },
   "dependencies": {
@@ -19,9 +20,14 @@
     "@blaze-cache/react": "workspace:*",
     "@blaze-cache/react-query": "workspace:*",
     "@blaze-cache/solid": "workspace:*",
-    "@blaze-cache/swr": "workspace:*"
+    "@blaze-cache/swr": "workspace:*",
+    "@blaze-cache/vue": "workspace:*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1"
+    "@playwright/test": "1.65.1",
+    "vite": "^8.3.8"
   }
 }
