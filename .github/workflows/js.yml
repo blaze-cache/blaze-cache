@@ -122,7 +122,7 @@ jobs:
       # and the live files, skipped here.
       # Browser suites run in their own job: they need pinned Playwright browsers installed.
       - name: package tests
-        run: pnpm -r --filter '!blaze-cache-browser-tests' test
+        run: pnpm -r --filter '!blaze-cache-browser-tests' --filter '!blaze-cache-example-tests' test
 
       - name: typecheck
         run: pnpm typecheck
@@ -531,6 +531,57 @@ jobs:
 
       - name: Devtools browser suites
         run: pnpm --filter blaze-cache-browser-tests test
+
+  examples-browser:
+    # The Stage 6 browser gate: every example in Chromium, against its production build
+    # and the real .wasm asset. Chromium only — the Firefox/WebKit parity subset lives in
+    # the `browser` job above.
+    name: examples (Chromium)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install Rust (stable, per rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch tip
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install wasm-pack
+        env:
+          WASM_PACK_VERSION: v0.15.0
+          WASM_PACK_SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        run: |
+          curl -sSfL -o /tmp/wasm-pack.tar.gz \
+            "https://github.com/rustwasm/wasm-pack/releases/download/${WASM_PACK_VERSION}/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${WASM_PACK_SHA256}  /tmp/wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-pack-${WASM_PACK_VERSION}-x86_64-unknown-linux-musl/wasm-pack" \
+            "$HOME/.cargo/bin/wasm-pack"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/wasm-pack" --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The examples import every shipped package, so the whole line has to be built
+      # (dist artifacts) before their own `build` scripts run in the webServer commands.
+      - name: Build wasm + packages
+        run: pnpm build:wasm && pnpm build:packages
+
+      - name: Install Playwright browsers
+        run: pnpm --filter blaze-cache-example-tests exec playwright install --with-deps chromium
+
+      - name: Examples in Chromium
+        run: pnpm --filter blaze-cache-example-tests test
 
   # The Next.js example (0.6.0 roadmap, Stage 2 item 5): one production build, whose
   # `build` script runs `next build` and then the server-bundle check (wasm must stay off

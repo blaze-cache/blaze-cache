@@ -1,0 +1,27 @@
+{
+  "name": "blaze-cache-example-tests",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Playwright suite that runs every example in Chromium against its production build (0.6.0 Stage 6 browser gate)",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@blaze-cache/axios": "workspace:*",
+    "@blaze-cache/core": "workspace:*",
+    "@blaze-cache/devtools": "workspace:*",
+    "@blaze-cache/devtools-react": "workspace:*",
+    "@blaze-cache/fetch": "workspace:*",
+    "@blaze-cache/integration-core": "workspace:*",
+    "@blaze-cache/ky": "workspace:*",
+    "@blaze-cache/ofetch": "workspace:*",
+    "@blaze-cache/react": "workspace:*",
+    "@blaze-cache/react-query": "workspace:*",
+    "@blaze-cache/solid": "workspace:*",
+    "@blaze-cache/swr": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

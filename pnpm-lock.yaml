@@ -891,6 +891,49 @@ importers:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)
 
+  tests/examples:
+    dependencies:
+      '@blaze-cache/axios':
+        specifier: workspace:*
+        version: link:../../packages/axios
+      '@blaze-cache/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@blaze-cache/devtools':
+        specifier: workspace:*
+        version: link:../../packages/devtools
+      '@blaze-cache/devtools-react':
+        specifier: workspace:*
+        version: link:../../packages/devtools-react
+      '@blaze-cache/fetch':
+        specifier: workspace:*
+        version: link:../../packages/fetch
+      '@blaze-cache/integration-core':
+        specifier: workspace:*
+        version: link:../../packages/integration-core
+      '@blaze-cache/ky':
+        specifier: workspace:*
+        version: link:../../packages/ky
+      '@blaze-cache/ofetch':
+        specifier: workspace:*
+        version: link:../../packages/ofetch
+      '@blaze-cache/react':
+        specifier: workspace:*
+        version: link:../../packages/react
+      '@blaze-cache/react-query':
+        specifier: workspace:*
+        version: link:../../packages/react-query
+      '@blaze-cache/solid':
+        specifier: workspace:*
+        version: link:../../packages/solid
+      '@blaze-cache/swr':
+        specifier: workspace:*
+        version: link:../../packages/swr
+    devDependencies:
+      '@playwright/test':
+        specifier: 1.65.1
+        version: 1.65.1
+
 packages:
 
   '@babel/code-frame@7.29.17':
