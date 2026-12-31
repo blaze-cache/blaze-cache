@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
 import * as adapters from '../adapters.mjs';
 import { ADAPTERS, adapterLabel, createAdapter } from '../adapters.mjs';
 import { median, measure, spreadPercent } from '../harness.mjs';
+import { multiplexerStats } from '@blaze-cache/integration-core';
 import { runBenchmark, validateScenario } from '../runner.mjs';
 import { buildScenarios } from '../scenarios.mjs';
 import { setCacheHook } from '../stores.mjs';
@@ -96,7 +97,7 @@ describe('adapters', () => {
   });
 
   it('reports a deadline as gone once it lapses, on every full-featured variant', async () => {
-    for (const name of ['blaze', 'blaze-tiered']) {
+    for (const name of ['blaze', 'blaze-tiered', 'blaze-binding']) {
       const adapter = await createAdapter(name, { capacity: 8 });
       try {
         adapter.set('short', 'value', { ttlMs: 1 });
@@ -108,6 +109,22 @@ describe('adapters', () => {
         await adapter.dispose();
       }
     }
+  });
+
+  it('mounts one live subscription and tears it down on dispose', async () => {
+    const adapter = await createAdapter('blaze-binding', { capacity: 8 });
+    try {
+      const mounted = multiplexerStats(adapter.rawCache);
+      assert.equal(mounted.views, 1, 'one live view while mounted');
+      assert.equal(mounted.attached, true, 'the multiplexer is listening while mounted');
+    } finally {
+      await adapter.dispose();
+    }
+    // A view left behind would fire against a disposed cache on every later write — the
+    // row must not be measuring a leak.
+    const after = multiplexerStats(adapter.rawCache);
+    assert.equal(after.views, 0, 'no view survives dispose');
+    assert.equal(after.attached, false, 'the multiplexer detached with the last view');
   });
 });
 
