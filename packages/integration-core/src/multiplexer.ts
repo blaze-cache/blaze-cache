@@ -158,7 +158,14 @@ type AnyView = ValueView<any> | TagView | QueryView<any>;
 interface AsyncHolder<V> {
   readonly key: string;
   state: BlazeAsyncState<V>;
-  readonly listeners: Set<AsyncListener<V>>;
+  /**
+   * Listener functions and the number of live subscriptions each holds. A listener that
+   * subscribes twice is **one** entry with count 2 — delivery stays deduplicated while
+   * each subscription owns its own, independently stoppable handle. A plain `Set` would
+   * merge the two into one entry, so the first stop would release the holder out from
+   * under the second subscription.
+   */
+  readonly listeners: Map<AsyncListener<V>, number>;
   /** Bumped to discard an in-flight load that a newer event made obsolete. */
   token: number;
   loading: boolean;
@@ -560,7 +567,7 @@ function settleAsync<V>(holder: AsyncHolder<V>, token: number, next: BlazeAsyncS
 }
 
 function notifyAsync<V>(holder: AsyncHolder<V>): void {
-  for (const listener of [...holder.listeners]) {
+  for (const listener of [...holder.listeners.keys()]) {
     if (!holder.listeners.has(listener)) continue;
     try {
       listener(holder.state);
@@ -729,7 +736,7 @@ export function subscribeAsyncValue<V>(
   const holder: AsyncHolder<V> = (existing as AsyncHolder<V> | undefined) ?? {
     key,
     state: readAsyncState(cache, key),
-    listeners: new Set(),
+    listeners: new Map(),
     token: 0,
     loading: false,
     load: undefined,
@@ -741,7 +748,7 @@ export function subscribeAsyncValue<V>(
   if (options?.onError !== undefined) holder.onError = options.onError;
 
   attach(mux);
-  holder.listeners.add(listener);
+  holder.listeners.set(listener, (holder.listeners.get(listener) ?? 0) + 1);
 
   // Converge the late subscriber immediately: its own first read may predate an in-flight
   // load, and without this it would sit on `pending` until the next mutation.
@@ -752,9 +759,19 @@ export function subscribeAsyncValue<V>(
   return () => {
     if (stopped) return;
     stopped = true;
+    const count = holder.listeners.get(listener) ?? 0;
+    if (count > 1) {
+      // One of this listener's subscriptions is gone; another still holds the entry.
+      holder.listeners.set(listener, count - 1);
+      return;
+    }
     holder.listeners.delete(listener);
     if (holder.listeners.size > 0) return;
     holder.token += 1; // discard any load still in flight
+    // Release by identity, never by key alone: this handle must only ever take down the
+    // holder it was created for. Deleting whatever now sits at `key` — and detaching the
+    // wildcard listener with it — would orphan a fresh subscriber of the same key.
+    if (mux.asyncs.get(key) !== holder) return;
     mux.asyncs.delete(key);
     maybeDetach(mux);
   };
