@@ -337,6 +337,72 @@ describe('async holders', () => {
     assert.equal(multiplexerStats(cache).attached, false);
   });
 
+  it('refcounts one listener subscribed twice — each handle stops its own subscription', async () => {
+    const cache = await makeCache();
+    const key = 'mux:async-dup-listener';
+    cache.set(key, 1);
+
+    const seen = [];
+    const listener = (state) => seen.push(state);
+    const stopFirst = subscribeAsyncValue(cache, key, listener);
+    const stopSecond = subscribeAsyncValue(cache, key, listener); // same function identity
+
+    assert.equal(multiplexerStats(cache).asyncKeys, 1, 'both subscriptions share one holder');
+
+    stopFirst();
+    assert.equal(
+      multiplexerStats(cache).asyncKeys,
+      1,
+      'one subscription remains — the first stop must not release the holder',
+    );
+    assert.equal(multiplexerStats(cache).attached, true);
+
+    cache.set(key, 2);
+    await tick();
+    assert.equal(seen.at(-1).value, 2, 'the surviving subscription must still be notified');
+
+    stopSecond();
+    assert.equal(multiplexerStats(cache).asyncKeys, 0, 'the last handle releases the holder');
+    assert.equal(multiplexerStats(cache).attached, false);
+  });
+
+  it('a stale handle never releases a holder another subscriber now owns', async () => {
+    const cache = await makeCache();
+    const key = 'mux:async-stale-stop';
+    cache.set(key, 1);
+
+    const listener = () => {};
+    const stopFirst = subscribeAsyncValue(cache, key, listener);
+    const stopSecond = subscribeAsyncValue(cache, key, listener);
+
+    stopFirst();
+
+    // A third-party subscriber arrives while the second handle is still unspent.
+    const late = [];
+    const stopLate = subscribeAsyncValue(cache, key, (state) => late.push(state));
+    assert.equal(multiplexerStats(cache).asyncKeys, 1, 'the late subscriber shares the key');
+    assert.equal(multiplexerStats(cache).attached, true);
+
+    stopSecond();
+    assert.equal(
+      multiplexerStats(cache).asyncKeys,
+      1,
+      'the stale handle must not delete the holder the late subscriber lives on',
+    );
+    assert.equal(multiplexerStats(cache).attached, true, 'nor detach the live wildcard listener');
+
+    cache.set(key, 2);
+    await tick();
+    assert.ok(
+      late.some((state) => state.value === 2),
+      'the late subscriber must never be orphaned',
+    );
+
+    stopLate();
+    assert.equal(multiplexerStats(cache).asyncKeys, 0);
+    assert.equal(multiplexerStats(cache).attached, false);
+  });
+
   it('discards a load a newer event made obsolete', async () => {
     const cache = await makeCache();
     const key = 'mux:async-supersede';
